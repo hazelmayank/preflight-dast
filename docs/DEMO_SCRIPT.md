@@ -32,13 +32,15 @@ Refresh the browser.
 command: it simulates a deploy, and everything you'll see is the agent reacting to it."
 
 ## Scene 2: detect and map (0:50-1:25)
-**UI:** Timeline (newest first): *deploy detected: none -> v1.0.0*, then *mapped 21 endpoints:
-{active: 18, zombie: 1, shadow: 2}*. Scroll to **Endpoint inventory** and point at the three amber
-rows: `/api/v0/bookings/{id}`, `/internal/debug/config`, `/webhooks/supplier`.
+**UI:** Timeline (newest first): *deploy detected: none -> v1.0.0*, then *inventory of 28 API routes:
+{documented_active: 25, shadow: 2, zombie: 1}; telemetry complete, documentation from openapi*. Scroll
+to **Endpoint inventory** and point at the three amber rows: `/api/v0/bookings/{id}`,
+`/internal/debug/config`, `/webhooks/supplier`.
 **Say:** "It detects the deploy from the version and a hash of the front-end bundle. With no spec it
 rebuilds the API from the bundle, a recorded browsing session and 90 days of logs, 21 of 21 routes. The
-logs tell it which routes are active, which are zombies, old and silent for a month, and which are
-shadow: live traffic nobody documents."
+logs tell it which routes are active and which are shadow: live traffic nobody documents. It calls the
+v0 route a zombie only because the logs are complete for the whole month: with gaps it would say
+'candidate' or 'unknown', never 'unused'."
 
 ## Scene 3: the model proposes, a human confirms (1:25-2:00)
 **UI:** the top banner, then scroll to **Invariants and checks**: 8 rows with a confidence column.

@@ -8,6 +8,7 @@ tampered with; the run stops until a human releases the switch and restarts it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import Any
@@ -19,12 +20,14 @@ from preflight.execution.client import ApiClient
 from preflight.execution.flow import Flow
 from preflight.execution.oracle import CheckContext
 from preflight.execution.verifier import verify
+from preflight.inventory.builder import load_previous, order_checks
 from preflight.llm import LLMClient, load_llm_config
 from preflight.planning.planner import plan_checks
 from preflight.recon.har_parser import load_steps
 from preflight.reporting.retest import retest_ticket
 from preflight.reporting.tickets import TicketStore
 from preflight.safety.audit import AuditLog
+from preflight.safety.files import replace_file
 from preflight.safety.gateway import Gateway, ScopeViolation
 from preflight.safety.killswitch import KillSwitchEngaged
 from preflight.triage.triage import triage
@@ -128,13 +131,7 @@ class Orchestrator:
 
     def _deploy_cycle(self) -> None:
         self._to("MAPPING", "building the API map from the bundle, recorded journeys and logs (no spec)")
-        self.recon = build_map(self.cfg, self.client)
-        (self.cfg.out_dir / "openapi.json").write_text(
-            json.dumps(self.recon.openapi, indent=1), encoding="utf-8")
-        counts: dict[str, int] = {}
-        for lab in self.recon.labels:
-            counts[lab.label] = counts.get(lab.label, 0) + 1
-        self._to("MAPPING", f"mapped {len(self.recon.labels)} endpoints: {counts}")
+        self._map()
         self._update_knowledge(active=False)
         self.ctx = self._context()
 
@@ -162,6 +159,33 @@ class Orchestrator:
                              rejected=len(planned.rejected), unplanned=planned.unplanned)
         self._run_checks()
         self._active_discovery()
+
+    def _map(self) -> None:
+        """Build the API map and the inventory, diff it against the last deploy's, and record both."""
+        assert self.snapshot is not None
+        path = self.cfg.out_dir / "inventory.json"
+        self.recon = build_map(self.cfg, self.client, self.snapshot.version, load_previous(path))
+        inv = self.recon.inventory
+        replace_file(path, json.dumps(inv.to_dict(), indent=1))
+        (self.cfg.out_dir / "openapi.json").write_text(
+            json.dumps(self.recon.openapi, indent=1), encoding="utf-8")
+        ch = inv.changes
+        self.gw.audit.append("inventory", version=inv.version, counts=inv.counts(),
+                             telemetry=inv.telemetry.status, documentation=inv.documentation.source,
+                             new=ch["new"], changed=sorted(ch["changed"]), removed=ch["removed"],
+                             problems=inv.problems, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        counts = {k: v for k, v in inv.counts().items() if v}
+        self._to("MAPPING", f"inventory of {len(inv.labels)} API routes: {counts}; telemetry "
+                            f"{inv.telemetry.status}, documentation from {inv.documentation.source}")
+
+    def _ordered(self) -> list[str]:
+        """Checks on routes this deploy added or changed first, then all the others."""
+        assert self.recon is not None
+        first, rest = order_checks(self.plans, self.recon.inventory.prioritised())
+        if first:
+            self._to(self.state, f"first the checks on new or changed routes: {', '.join(first)}; "
+                                 f"then the other {len(rest)}")
+        return first + rest
 
     def _update_knowledge(self, active: bool) -> None:
         assert self.recon is not None and self.snapshot is not None
@@ -200,7 +224,8 @@ class Orchestrator:
 
     def _run_checks(self) -> None:
         assert self.ctx is not None and self.snapshot is not None
-        for inv, plan in sorted(self.plans.items()):
+        for inv in self._ordered():
+            plan = self.plans[inv]
             self._to("CHECKING", f"{inv} {plan.check}: normal flow + one controlled variation")
             t0 = time.time()
             verdict = verify(self.ctx, plan)
@@ -233,12 +258,14 @@ class Orchestrator:
         self.snapshot, self.t_detect = snap, time.time()
         self._to("DETECTING", f"deploy detected: {old.version if old else '?'} -> {snap.version} "
                               f"(bundle {'changed' if old and old.bundle != snap.bundle else 'same'})")
-        previous = self.recon.amap.keys() if self.recon else set()
-        self._to("MAPPING", "re-mapping to see what changed")
-        self.recon = build_map(self.cfg, self.client)
-        new = sorted(self.recon.amap.keys() - previous)
-        self._to("MAPPING", f"{len(new)} new endpoints since the last map"
-                            + (" (no new invariants run in the MVP)" if new else ""))
+        self._to("MAPPING", "re-mapping and diffing the inventory against the last deploy")
+        self._map()
+        assert self.recon is not None
+        ch = self.recon.inventory.changes
+        first, _ = order_checks(self.plans, self.recon.inventory.prioritised())
+        self._to("MAPPING", f"since {ch['previous_version']}: {len(ch['new'])} new, "
+                            f"{len(ch['changed'])} changed, {len(ch['removed'])} removed routes; "
+                            f"invariants on them: {', '.join(first) or 'none'}")
         self._update_knowledge(active=False)
         self.ctx = self._context()
         self._to("RETESTING", f"re-running the stored reproduction for {len(self.tickets.open_tickets())} "
@@ -259,8 +286,8 @@ class Orchestrator:
         assert self.ctx is not None
         self._to("RETESTING", "regression sweep: all invariants on the new build")
         count = 0
-        for inv, plan in sorted(self.plans.items()):
-            v = verify(self.ctx, plan)
+        for inv in self._ordered():
+            v = verify(self.ctx, self.plans[inv])
             count += 1 if v.status == "finding" else 0
             self.checks[inv]["after_fix"] = v.status
         self.false_positives = count

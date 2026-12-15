@@ -27,6 +27,9 @@ class Config:
     post_fix_sweep: bool = True
     routes: Path | None = None  # optional router dump the deploy publishes
     service_inventory: Path | None = None  # optional synthetic DNS / certificate / service fixture
+    openapi: Path | None = None  # optional published API documentation
+    telemetry: Path | None = None  # optional export manifest for the 90-day logs
+    source_snapshot: Path | None = None  # optional deployed source, read with ast for route diffs
 
 
 def load_config(path: Path | str) -> Config:
@@ -50,4 +53,8 @@ def load_config(path: Path | str) -> Config:
         routes=rel(raw["inputs"]["routes"]) if raw["inputs"].get("routes") else None,
         service_inventory=(rel(raw["inputs"]["service_inventory"])
                            if raw["inputs"].get("service_inventory") else None),
+        openapi=rel(raw["inputs"]["openapi"]) if raw["inputs"].get("openapi") else None,
+        telemetry=rel(raw["inputs"]["telemetry"]) if raw["inputs"].get("telemetry") else None,
+        source_snapshot=(rel(raw["inputs"]["source_snapshot"])
+                         if raw["inputs"].get("source_snapshot") else None),
     )

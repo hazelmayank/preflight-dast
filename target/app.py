@@ -138,12 +138,12 @@ def public_booking(b: dict, user: User) -> dict:
 
 
 # ------------------------------------------------------------------------ meta / front end
-@app.get("/_version")
+@app.get("/_version", include_in_schema=False)
 async def version():
     return {"version": bugs.state.version}
 
 
-@app.post("/_deploy")
+@app.post("/_deploy", include_in_schema=False)
 async def deploy(body: DeployIn, request: Request):
     if request.headers.get("x-deploy-token") != DEPLOY_TOKEN:
         fail(403, "bad deploy token")
@@ -188,13 +188,13 @@ export const pnr = (code) => call("GET", `/pnr/${code}`);
 """
 
 
-@app.get("/static/app.js", response_class=PlainTextResponse)
+@app.get("/static/app.js", response_class=PlainTextResponse, include_in_schema=False)
 async def app_js():
     return PlainTextResponse(APP_JS.replace("__VERSION__", bugs.state.version),
                              media_type="application/javascript")
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def index():
     return '<!doctype html><title>Waypoint Agent Portal</title><script type="module" src="/static/app.js"></script>'
 
@@ -445,7 +445,7 @@ async def test_connection(body: ConnIn, user: User = Depends(current_user)):
     return {"reachable": True, "body": ""}
 
 
-@app.post("/webhooks/supplier")
+@app.post("/webhooks/supplier", include_in_schema=False)  # never documented
 async def supplier_webhook(request: Request):
     raw = await request.body()
     if not vulnerable("S14"):  # S14: unsigned supplier callbacks accepted
@@ -472,7 +472,7 @@ async def legacy_booking(bid: str):
             "customer": world.customers[b["customer_id"]]["name"]}
 
 
-@app.get("/internal/debug/config")
+@app.get("/internal/debug/config", include_in_schema=False)  # never documented
 async def debug_config():
     if not vulnerable("S17"):  # S17: shadow debug endpoint leaks secrets
         fail(404, "not found")

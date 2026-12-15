@@ -7,6 +7,8 @@ inputs:
   logs_90d: target/data/access_90d.jsonl
   routes: target/data/routes.json                    # router dump published with the deploy (optional)
   service_inventory: target/service_inventory.yaml   # synthetic DNS / certificate / services (optional)
+  openapi: target/data/openapi.json                  # published API documentation (optional)
+  telemetry: target/data/telemetry.json              # log export manifest: window and sampling (optional)
 out_dir: out
 recordings_dir: demo/recordings
 approval_wait_seconds: 120

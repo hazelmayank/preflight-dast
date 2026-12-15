@@ -2,26 +2,21 @@
 endpoints, the policy and fixture loaders, persistence, and merging across deployments."""
 
 import json
-import random
 
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 
 from preflight.execution.oracle import Account
-from preflight.inventory.classifier import classify
+from preflight.inventory.builder import InventoryInputs, build_inventory
 from preflight.knowledge.builder import Evidence, build_graph
 from preflight.knowledge.graph import GraphError, KnowledgeGraph, merge
 from preflight.knowledge.inventory import InventoryError, load_inventory
 from preflight.knowledge.policy import POLICY_PATH, KnowledgePolicyError, load_policy
 from preflight.recon.api_map import ApiMap
-from preflight.recon.har_parser import add_to_map, load_steps
-from preflight.recon.js_parser import add_js_to_map
-from preflight.recon.logs import add_logs_to_map, read_logs
 from preflight.recon.router_dump import RouterDumpError, load_router_dump, normalize_route
 from target import gen_data
-from target.app import app
 from target.store import PASSWORD, persona_password, victim_email
+from tests.conftest import published_inputs
 
 ROOT = POLICY_PATH.parent.parent.parent
 INVENTORY = ROOT / "target" / "service_inventory.yaml"
@@ -34,20 +29,10 @@ LIFECYCLE = ["GET /api/v1/search", "POST /api/v1/holds", "POST /api/v1/bookings"
 
 @pytest.fixture(scope="module")
 def evidence(tmp_path_factory):
-    d = tmp_path_factory.mktemp("kg")
-    (d / "j.har").write_text(json.dumps(gen_data.journeys()))
-    rows = gen_data.access_logs(90, random.Random(20261119))
-    (d / "l90.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
-    (d / "l30.jsonl").write_text("\n".join(json.dumps(r) for r in rows if r["ts"] >= "2026-10-20"))
-    (d / "routes.json").write_text(json.dumps(gen_data.router_dump()))
-    amap = ApiMap()
-    with TestClient(app) as c:
-        add_js_to_map(amap, c.get("/static/app.js").text)
-    steps = load_steps(d / "j.har")
-    add_to_map(amap, steps)
-    add_logs_to_map(amap, d / "l90.jsonl")
-    labels = classify(amap, read_logs(d / "l30.jsonl"), read_logs(d / "l90.jsonl"))
-    _, routes = load_router_dump(d / "routes.json")
+    amap, steps, f = published_inputs(tmp_path_factory.mktemp("kg"))
+    inputs = InventoryInputs(amap, f["logs"], f["telemetry"], f["openapi"], f["routes"])
+    labels = build_inventory(inputs).labels
+    _, routes = load_router_dump(f["routes"])
     return Evidence(amap, labels, steps, ACCOUNTS, routes=routes, inventory=load_inventory(INVENTORY),
                     confirmed=[("INV-02", "GET", "/api/v1/bookings/{booking_id}")])
 

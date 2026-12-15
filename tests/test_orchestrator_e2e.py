@@ -54,6 +54,9 @@ def rig(tmp_path):
     (data / "j.har").write_text(json.dumps(gen_data.journeys()))
     (data / "l90.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
     (data / "l30.jsonl").write_text("\n".join(json.dumps(r) for r in rows if r["ts"] >= "2026-10-20"))
+    (data / "routes.json").write_text(json.dumps(gen_data.router_dump()))
+    (data / "openapi.json").write_text(json.dumps(gen_data.published_openapi()))
+    (data / "telemetry.json").write_text(json.dumps(gen_data.telemetry_manifest()))
     out = tmp_path / "out"
     cfg = Config(
         root=ROOT, base_url=base, har=data / "j.har", logs_30d=data / "l30.jsonl",
@@ -61,7 +64,8 @@ def rig(tmp_path):
         accounts=[Account(f"{t}_{r}", t, r, f"{e}@{t}.test", PASSWORD) for t in ("acme", "beta")
                   for r, e in (("admin", "admin"), ("agent", "agent"), ("sub_agent", "sub"))],
         out_dir=out, recordings_dir=ROOT / "demo" / "recordings", approval_wait_s=20,
-        confirm_wait_s=20, poll_s=0.2, monitor_timeout_s=30)
+        confirm_wait_s=20, poll_s=0.2, monitor_timeout_s=30, routes=data / "routes.json",
+        openapi=data / "openapi.json", telemetry=data / "telemetry.json")
     gw = Gateway(out_dir=out, scope_path=pol / "scope.yaml", limits_path=pol / "limits.yaml",
                  reserved_path=pol / "reserved_actions.yaml")
     orch = Orchestrator(cfg, gw, RecordedLLM(cfg.recordings_dir))
@@ -136,6 +140,19 @@ def test_full_loop_deploy_to_auto_close(rig):
     assert PASSWORD not in json.dumps(graph) and "@acme.test" not in json.dumps(graph)
     events = [json.loads(x)["event"] for x in orch.gw.audit.path.read_text().splitlines()]
     assert events.count("knowledge_graph") == 3  # v1 passive, v1 active, v1.1 passive
+
+    # the inventory was built for both deploys, diffed, and recorded in the audit chain
+    inv = json.loads((orch.cfg.out_dir / "inventory.json").read_text())
+    labels = {r["endpoint"]: r["label"] for r in inv["routes"]}
+    assert labels["GET /api/v0/bookings/{booking_id}"] == "zombie"
+    assert labels["GET /internal/debug/config"] == labels["POST /webhooks/supplier"] == "shadow"
+    assert inv["version"] == "v1.1.0" and inv["changes"]["previous_version"] == "v1.0.0"
+    assert inv["changes"]["new"] == inv["changes"]["removed"] == [] and inv["changes"]["changed"] == {}
+    assert [h["version"] for h in inv["history"]] == ["v1.0.0", "v1.1.0"]
+    audited = [json.loads(x)["data"] for x in orch.gw.audit.path.read_text().splitlines()
+               if '"inventory"' in x and json.loads(x)["event"] == "inventory"]
+    assert [a["version"] for a in audited] == ["v1.0.0", "v1.1.0"]
+    assert all(a["telemetry"] == "complete" and a["counts"]["zombie"] == 1 for a in audited)
 
 
 def test_nothing_runs_until_a_human_confirms(rig):

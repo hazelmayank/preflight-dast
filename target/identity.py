@@ -163,7 +163,7 @@ def deliver(to: str, kind: str, subject: str, token: str | None = None) -> None:
                        "subject": subject, "token": token, "sent_at": round(world.now(), 3)})
 
 
-@router.get("/_mail/messages")
+@router.get("/_mail/messages", include_in_schema=False)
 async def read_mailbox(address: str, request: Request):
     key = request.headers.get("x-mailbox-key", "")
     if not hmac.compare_digest(key.encode(), mailbox_key(address).encode()):
@@ -173,7 +173,7 @@ async def read_mailbox(address: str, request: Request):
 
 
 # -------------------------------------------------------------------------------- fixtures
-@router.post("/_fixtures/reset")
+@router.post("/_fixtures/reset", include_in_schema=False)
 async def fixture_reset(request: Request):
     """Restore the deterministic world for tests and the demo harness. The agent's gateway refuses
     every /_fixtures path, and the token lives only on the harness side."""

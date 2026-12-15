@@ -28,15 +28,16 @@ make demo-live MANUAL=1   # no scripted operator: you confirm and approve in the
 ```
 
 **What `make demo` does (about a minute):** starts the synthetic target and the control room,
-simulates a deploy of `v1.0.0` (vulnerable), detects it, maps 21 endpoints (labels the legacy v0 route
-*zombie* and the debug and webhook routes *shadow*), replays the recorded LLM proposals, waits for a
+simulates a deploy of `v1.0.0` (vulnerable), detects it, maps the API and builds an inventory (the
+legacy v0 route is *zombie*: documented, deployed and silent for 30 days of complete logs; the debug and
+webhook routes are *shadow*: live but undocumented), replays the recorded LLM proposals, waits for a
 human to confirm the invariants, runs 8 checks (5 produce proven findings), files 5 tickets, then
 "ships" `v1.1.0` (fixed), detects it, re-runs each stored reproduction and closes all 5 tickets, and
 finally sweeps every check on the fixed build (0 false positives). After the first round of checks it
 crawls the reads as each role and introspects the routes (read-only, about 100 requests), and it keeps
 the application knowledge graph up to date for both deploys. Output: `out/tickets/*.md`,
-`out/audit.jsonl`, `out/openapi.json` (generated from traffic, no spec), `out/knowledge_graph.json`
-and `docs/BENCHMARKS.md`. On 2026-12-15 one run took 66 s, against 45 s before the graph was added.
+`out/audit.jsonl`, `out/openapi.json` (generated from traffic, no spec), `out/inventory.json`,
+`out/knowledge_graph.json` and `docs/BENCHMARKS.md`. On 2026-12-15 one run took 66 s, against 45 s before the graph was added.
 
 The scripted stand-in for the human is called `demo-operator` and is announced on screen. It lives in
 `demo/`, outside the agent package.
@@ -50,7 +51,7 @@ through the gateway.
 flowchart LR
     T["Change watcher<br/>version + JS bundle hash"] --> O["Orchestrator<br/>state machine"]
     O --> R["Recon<br/>bundle · HAR · logs, no spec"]
-    R --> I["Inventory<br/>active / zombie / shadow + OpenAPI"]
+    R --> I["Inventory<br/>documented active / shadow / zombie<br/>candidate / unknown + deploy diff"]
     R --> KG["Knowledge graph<br/>roles · tenants · params · workflows<br/>kept across deploys"]
     R --> P["Invariant proposer<br/>LLM: which invariant, which endpoint"]
     P --> V1{{"schema validation<br/>+ catalogue check"}}
@@ -240,7 +241,7 @@ seeds/       defender-only ground truth (git-ignored)
 demo/        make demo runner, config, recorded LLM responses
 bench/       scorer that compares tickets with the ground truth
 tests/       unit tests, live end-to-end tests, and the build-failing guards
-docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH
+docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH, API_INVENTORY
 ```
 
 ## Ownership

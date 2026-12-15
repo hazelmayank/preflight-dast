@@ -1,0 +1,23 @@
+# API inventory policy. Integrity-checked with the other decision files: a change mid-run trips the
+# kill switch. Code reads it, validates it strictly, and refuses anything unknown.
+
+# A documented, deployed route with no traffic in this many days may be a zombie, but only if the
+# telemetry for those days is complete (see below). Otherwise it stays a candidate or unknown.
+observation:
+  window_days: 30
+
+# When the access logs are complete enough to say "nobody called this route".
+telemetry:
+  require_declared_export: true   # without an export manifest a quiet route is never a zombie
+  complete_day_coverage: 0.95     # share of days in the window that have at least one log row
+  partial_day_coverage: 0.50      # below this the logs say nothing: activity is unknown
+  max_gap_days: 2                 # longest run of days with no rows at all
+  min_sampling_rate: 1.0          # sampled logs can miss a rare route
+  max_malformed_ratio: 0.01       # unreadable rows, or rows outside the declared export
+
+# Routes that are not part of the API surface. They are listed in the inventory with the reason and
+# never classified.
+non_api:
+  - {pattern: '^/$', reason: front-end page}
+  - {pattern: '^/static/', reason: static front-end asset}
+  - {pattern: '^/_', reason: deployment and test harness route}

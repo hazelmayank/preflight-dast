@@ -145,7 +145,7 @@ function render(d) {
     dt.appendChild(el("div", "mute", "History")); dt.appendChild(el("pre", "", t.history.map(x => new Date(x.ts * 1000).toLocaleTimeString() + "  " + x.event + ": " + x.detail).join("\n")));
     return dt; })); }
 
-  $("inventory").replaceChildren(table(["endpoint", "label", "30d", "90d"], (run.inventory || []).map(i => { const r = el("tr"); td(r, i.endpoint); td(r, i.label, i.label === "active" ? "ok" : "warn"); td(r, i.hits_30d); td(r, i.hits_90d); return r; })));
+  $("inventory").replaceChildren(table(["endpoint", "label", "activity", "window", "last request", "change"], (run.inventory || []).map(i => { const r = el("tr"); td(r, i.endpoint); td(r, i.label.replace("_", " "), i.label === "documented_active" ? "ok" : "warn"); td(r, i.activity); td(r, i.hits_window); td(r, (i.last_request || "").slice(0, 10)); td(r, i.change); return r; })));
   $("audit").replaceChildren(table(["#", "event", "detail"], (d.audit_tail || []).slice().reverse().map(a => { const r = el("tr"); td(r, a.seq); td(r, a.event); td(r, a.summary); return r; })));
 }
 async function refresh() { try { render(await (await fetch("/api/state")).json()); } catch (e) { $("state").textContent = "UI cannot reach the server"; } }

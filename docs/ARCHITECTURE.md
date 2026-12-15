@@ -8,7 +8,7 @@ See the diagrams in the README. Components and where they live:
 | Ground truth (20 issues, 9 classes) | `seeds/` (defender-only) | done |
 | Safety gateway, approvals, kill switch, audit | `preflight/safety/` | done |
 | Change watcher | `preflight/orchestrator/watcher.py` | done: version + bundle hash |
-| Recon + inventory + OpenAPI | `preflight/recon/`, `preflight/inventory/` | done: bundle (regex), HAR, logs |
+| Recon + inventory + OpenAPI | `preflight/recon/`, `preflight/inventory/` | done: bundle (regex), HAR, logs; inventory with telemetry completeness and deploy diff, see `API_INVENTORY.md` |
 | Knowledge graph (roles, tenants, params, workflows, invariants, deploys) | `preflight/knowledge/`, `preflight/recon/crawler.py`, `introspect.py`, `router_dump.py` | done: see `KNOWLEDGE_GRAPH.md` |
 | Invariant proposal + validation + rulebook | `preflight/discovery/`, `preflight/llm/` | done: recorded replay |
 | Planner (one plan per confirmed invariant) | `preflight/planning/` | done |
