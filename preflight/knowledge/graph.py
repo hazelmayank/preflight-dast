@@ -32,7 +32,7 @@ EDGE_KINDS = frozenset({
 })
 # Attributes that come from active discovery and may be carried to a later deploy.
 ACTIVE_ATTRS = ("allowed_methods", "needs_auth", "auth_basis", "anonymous_access", "anonymous_status",
-                "exists")
+                "anonymous_fields", "exists")
 ACTIVE_EDGES = frozenset({"can_call", "denied"})
 
 

@@ -154,6 +154,21 @@ def test_full_loop_deploy_to_auto_close(rig):
     assert [a["version"] for a in audited] == ["v1.0.0", "v1.1.0"]
     assert all(a["telemetry"] == "complete" and a["counts"]["zombie"] == 1 for a in audited)
 
+    # the shadow / zombie report uses what the role crawl and probes confirmed on v1.0.0
+    report = json.loads((orch.cfg.out_dir / "inventory_report.json").read_text())
+    rep = {e["endpoint"]: e for e in report["endpoints"]}
+    assert set(rep) == {"GET /api/v0/bookings/{booking_id}", "GET /internal/debug/config",
+                        "POST /webhooks/supplier"}
+    v0, debug = rep["GET /api/v0/bookings/{booking_id}"], rep["GET /internal/debug/config"]
+    assert v0["label"] == "zombie" and v0["recommendation"]["action"] == "decommission"
+    assert v0["reachability"]["anonymous_access"] is True and v0["reachability"]["probed_in"] == "v1.0.0"
+    assert "jwt_secret" in debug["sensitive_data"]["returned_to_anonymous_caller"]
+    assert debug["recommendation"] == {**debug["recommendation"], "action": "restrict", "urgency": "high"}
+    assert (orch.cfg.out_dir / "inventory_report.md").read_text().startswith("# API inventory report")
+    spec = json.loads((orch.cfg.out_dir / "openapi.json").read_text())
+    assert spec["info"]["x-preflight"]["published"] is False and spec["info"]["version"] == "inferred-v1.1.0"
+    assert "inventory_report" in events
+
 
 def test_nothing_runs_until_a_human_confirms(rig):
     orch, deploy, human, stop = rig

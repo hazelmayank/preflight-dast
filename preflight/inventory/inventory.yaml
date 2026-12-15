@@ -21,3 +21,37 @@ non_api:
   - {pattern: '^/$', reason: front-end page}
   - {pattern: '^/static/', reason: static front-end asset}
   - {pattern: '^/_', reason: deployment and test harness route}
+
+# What to recommend for each reported endpoint. First matching rule wins. A rule matches when every
+# condition it names holds; `anonymous_access` and `sensitive` are what discovery confirmed, so an
+# untested route matches neither `true` nor `false`. Each reported label needs a rule with no conditions.
+report_labels: [shadow, zombie, candidate_zombie]
+recommendations:
+  - when: {labels: [zombie], anonymous_access: true}
+    action: decommission
+    urgency: high
+    why: unused for the whole window and it answers without a login; remove it
+  - when: {labels: [zombie], sensitive: true}
+    action: decommission
+    urgency: high
+    why: unused for the whole window and it returns sensitive fields; remove it
+  - when: {labels: [zombie]}
+    action: decommission
+    urgency: medium
+    why: unused for the whole window with complete logs; remove it once the owner confirms no consumer is left
+  - when: {labels: [candidate_zombie]}
+    action: restrict
+    urgency: medium
+    why: probably unused, not proven; restrict access, complete the telemetry, then decide
+  - when: {labels: [shadow], anonymous_access: true}
+    action: restrict
+    urgency: high
+    why: undocumented and answers without a login; put it behind authentication or take it off the public edge
+  - when: {labels: [shadow], sensitive: true}
+    action: restrict
+    urgency: high
+    why: undocumented and returns sensitive fields; restrict it and review who calls it
+  - when: {labels: [shadow]}
+    action: update
+    urgency: medium
+    why: in use but undocumented; document it, review its authentication and give it an owner

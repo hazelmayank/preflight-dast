@@ -36,7 +36,9 @@ human to confirm the invariants, runs 8 checks (5 produce proven findings), file
 finally sweeps every check on the fixed build (0 false positives). After the first round of checks it
 crawls the reads as each role and introspects the routes (read-only, about 100 requests), and it keeps
 the application knowledge graph up to date for both deploys. Output: `out/tickets/*.md`,
-`out/audit.jsonl`, `out/openapi.json` (generated from traffic, no spec), `out/inventory.json`,
+`out/audit.jsonl`, `out/openapi.json` (inferred from discovery, each part marked confirmed or
+inferred), `out/inventory.json`, `out/inventory_report.md` (shadow and zombie routes with owner and
+recommendation),
 `out/knowledge_graph.json` and `docs/BENCHMARKS.md`. On 2026-12-15 one run took 66 s, against 45 s before the graph was added.
 
 The scripted stand-in for the human is called `demo-operator` and is announced on screen. It lives in

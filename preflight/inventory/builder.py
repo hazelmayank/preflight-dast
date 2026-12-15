@@ -165,7 +165,9 @@ def build_inventory(inp: InventoryInputs, version: str = "", previous: dict[str,
         signatures[key] = _signature(inp.amap, key, (registry or {}).get(key, ""))
 
     changes = _changes(previous, labels, signatures, source.handlers, registry)
-    labels = [_with_change(lab, changes) for lab in labels]
+    prev_routes = {r["endpoint"]: r for r in previous["routes"]
+                   if isinstance(r, dict) and isinstance(r.get("endpoint"), str)} if previous else {}
+    labels = [_with_change(lab, changes, prev_routes.get(lab.endpoint)) for lab in labels]
     inv = Inventory(
         version, labels, excluded, telemetry, docs, deployment, changes,
         inputs={"logs": _sha(inp.logs), "telemetry_manifest": _sha(inp.telemetry_manifest),
@@ -209,9 +211,15 @@ def _changes(previous: dict[str, Any] | None, labels: list[Label], signatures: d
             "handlers_changed": list(code.changed) if code else []}
 
 
-def _with_change(lab: Label, changes: dict[str, Any]) -> Label:
+_PREVIOUS_KEYS = ("label", "activity", "deployment", "documented", "hits_window", "last_request")
+
+
+def _with_change(lab: Label, changes: dict[str, Any], prev: dict[str, Any] | None) -> Label:
     if changes["previous_version"] is None:
         return lab
+    if prev is not None:
+        lab = replace(lab, previous={"version": changes["previous_version"],
+                                     **{k: prev.get(k) for k in _PREVIOUS_KEYS}})
     if lab.endpoint in changes["new"]:
         return replace(lab, change="new",
                        change_reason=f"not in the inventory of {changes['previous_version']}")

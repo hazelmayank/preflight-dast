@@ -127,6 +127,8 @@ class _Builder:
                       if r not in self.allowed.get(key, ())}
             needs, basis, anon, anon_status = self._auth(key, method, path)
             intro = self.ev.introspection
+            probe = intro.anonymous(path) if intro and method == "GET" else None
+            anon_fields = sorted(probe.fields) if probe and 200 <= probe.status < 300 else None
             nid = self.g.node(
                 "endpoint", key, method=method, path=path, sources=sorted(src),
                 undocumented=not (src & CLIENT_SURFACE), declared_only=src <= {"router", "introspection"},
@@ -139,6 +141,7 @@ class _Builder:
                 tenant_scoped="tenant_id" in self.fields.get(key, ()),
                 roles_allowed=sorted(self.allowed.get(key, ())), roles_denied=sorted(denied),
                 needs_auth=needs, auth_basis=basis, anonymous_access=anon, anonymous_status=anon_status,
+                anonymous_fields=anon_fields,  # field names an anonymous GET got back; never values
                 allowed_methods=list(intro.allowed_methods(path) or ()) or None if intro else None,
                 exists=intro.exists(path) if intro else None,
                 agent_forbidden=any(p.search(path) for p in ceiling.FORBIDDEN_TARGET_PATHS),

@@ -64,6 +64,74 @@ The inventory of the last deploy (`out/inventory.json`) is the baseline. A route
 Checks on new or changed routes run first. All the other checks still run after them, both on the first
 round and in the post-fix sweep.
 
+## Shadow and zombie report
+
+`out/inventory_report.json` and `out/inventory_report.md` cover every `shadow`, `zombie` and
+`candidate_zombie` route. Each entry has:
+
+- the last request seen and the traffic volume;
+- the observation window and how complete the logs are;
+- reachability and authentication;
+- sensitive fields;
+- current against previous version;
+- owner;
+- a recommendation.
+
+Every fact is marked:
+
+- `confirmed`: observed in a log row, an anonymous probe, an OPTIONS answer, a response body or the
+  route registry;
+- `inferred`: derived, for example the owner from a path rule in `triage/ownership.yaml`, or auth from
+  a header in a recorded journey;
+- `unknown`: not tested. Unknown is never shown as safe.
+
+Probe evidence carried from an earlier deploy says which version it came from (`probes from v1.0.0`).
+
+Sensitive fields use the same list as the checks (`execution/sensitive_fields.yaml`). Only field names
+are kept, never values.
+
+The recommendation (`decommission`, `restrict` or `update`, with an urgency and a reason) comes from the
+`recommendations` rules in `inventory.yaml`. The first match wins:
+
+- a zombie that answers anonymously or returns sensitive fields: decommission, high;
+- any other zombie: decommission, medium;
+- a candidate zombie: restrict, medium;
+- a shadow route that answers anonymously or returns sensitive fields: restrict, high;
+- any other shadow route: update (document it, review auth), medium.
+
+The report checks each zombie again. If the telemetry is not complete, the registry does not confirm the
+deployment, there was traffic in the window, or the route is not documented, it reports
+`candidate_zombie` and names what is missing, whatever the inventory file said.
+
+On the demo target (2026-12-15):
+
+| Route | Label | Recommendation |
+|---|---|---|
+| v0 legacy route | zombie | decommission, high: it answers without a login |
+| debug route | shadow | restrict, high: an anonymous GET returned `deploy_token`, `jwt_secret` and `supplier_webhook_key` |
+| webhook | shadow | update, medium: a POST is never probed, so its auth stays unknown |
+
+## Inferred OpenAPI
+
+`out/openapi.json` is generated from discovery, with no spec as input, and is rewritten whenever the
+knowledge graph changes.
+
+`info.x-preflight` says it is generated and not published, and `info.version` is
+`inferred-<deploy version>`.
+
+Every operation, parameter, request field and response has `x-preflight-evidence` (`confirmed` or
+`inferred`) and `x-preflight-basis`:
+
+- An operation is confirmed when it was seen in a journey, the logs, the registry, a crawl or a probe.
+  One named only in the front-end bundle is inferred.
+- Query parameters and body fields seen with a value in a recorded journey are confirmed. Ones named
+  only in the bundle are inferred.
+- Path parameter names are chosen by recon and are marked as such.
+- Types are always inferred. Only names and guessed types are written, never values.
+- Auth is `confirmed` from an anonymous probe, `inferred` from a recorded `Authorization` header, and
+  otherwise left out.
+- Harness routes, and routes that only the published documentation names, are left out.
+
 ## The record
 
 `out/inventory.json` holds:

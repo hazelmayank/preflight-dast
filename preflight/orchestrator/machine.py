@@ -21,6 +21,9 @@ from preflight.execution.flow import Flow
 from preflight.execution.oracle import CheckContext
 from preflight.execution.verifier import verify
 from preflight.inventory.builder import load_previous, order_checks
+from preflight.inventory.openapi_emitter import emit_openapi
+from preflight.inventory.policy import load_policy as load_inventory_policy
+from preflight.inventory.report import build_report, to_markdown
 from preflight.llm import LLMClient, load_llm_config
 from preflight.planning.planner import plan_checks
 from preflight.recon.har_parser import load_steps
@@ -178,6 +181,22 @@ class Orchestrator:
         self._to("MAPPING", f"inventory of {len(inv.labels)} API routes: {counts}; telemetry "
                             f"{inv.telemetry.status}, documentation from {inv.documentation.source}")
 
+    def _report(self, nodes: dict[str, dict[str, Any]]) -> None:
+        """Shadow / zombie report and the inferred OpenAPI, with what the knowledge graph now knows."""
+        assert self.recon is not None
+        inv, out = self.recon.inventory, self.cfg.out_dir
+        self.recon.openapi = emit_openapi(self.recon.amap, inv.labels, "Inferred API", inv.version, nodes,
+                                          {e["endpoint"] for e in inv.excluded})
+        replace_file(out / "openapi.json", json.dumps(self.recon.openapi, indent=1))
+        report = build_report(inv.to_dict(), load_inventory_policy(), nodes)
+        replace_file(out / "inventory_report.json", json.dumps(report, indent=1))
+        replace_file(out / "inventory_report.md", to_markdown(report))
+        self.gw.audit.append(
+            "inventory_report", version=inv.version, actions=report["actions"],
+            endpoints=[[e["endpoint"], e["label"], e["recommendation"]["action"]]
+                       for e in report["endpoints"]],
+            sha256=hashlib.sha256((out / "inventory_report.json").read_bytes()).hexdigest())
+
     def _ordered(self) -> list[str]:
         """Checks on routes this deploy added or changed first, then all the others."""
         assert self.recon is not None
@@ -198,6 +217,7 @@ class Orchestrator:
                              added=len(last["added"]), removed=len(last["removed"]),
                              changed=len(last["changed"]))
         self.rs.set(knowledge=graph.summary())
+        self._report(graph.nodes)
         self._to("MAPPING", f"knowledge graph {'with role crawl and introspection ' if active else ''}"
                             f"for {last['version']}: {len(graph.nodes)} nodes, {len(graph.edges)} edges; "
                             f"{len(last['added'])} added, {len(last['removed'])} removed, "

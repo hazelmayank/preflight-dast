@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -57,10 +58,45 @@ class NonApi(_Strict):
         return v
 
 
+Reported = Literal["shadow", "zombie", "candidate_zombie"]
+
+
+class When(_Strict):
+    labels: tuple[Reported, ...] = Field(min_length=1)
+    anonymous_access: bool | None = None  # None: not a condition
+    sensitive: bool | None = None
+
+    def matches(self, label: str, anonymous_access: bool | None, sensitive: bool | None) -> bool:
+        return (label in self.labels
+                and (self.anonymous_access is None or anonymous_access is self.anonymous_access)
+                and (self.sensitive is None or sensitive is self.sensitive))
+
+
+class Recommendation(_Strict):
+    when: When
+    action: Literal["decommission", "restrict", "update"]
+    urgency: Literal["high", "medium", "low"]
+    why: str = Field(min_length=1, max_length=200)
+
+
 class InventoryPolicy(_Strict):
     observation: Observation
     telemetry: TelemetryRules
     non_api: tuple[NonApi, ...] = ()
+    report_labels: tuple[Reported, ...] = ()
+    recommendations: tuple[Recommendation, ...] = ()
+
+    @model_validator(mode="after")
+    def _every_label_has_a_fallback(self) -> InventoryPolicy:
+        fallback = {lab for r in self.recommendations
+                    if r.when.anonymous_access is None and r.when.sensitive is None for lab in r.when.labels}
+        missing = set(self.report_labels) - fallback
+        if missing:
+            raise ValueError(f"no unconditional recommendation for {sorted(missing)}")
+        return self
+
+    def recommend(self, label: str, anonymous_access: bool | None, sensitive: bool | None) -> Recommendation:
+        return next(r for r in self.recommendations if r.when.matches(label, anonymous_access, sensitive))
 
     def non_api_reason(self, path: str) -> str | None:
         for rule in self.non_api:

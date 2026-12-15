@@ -42,4 +42,6 @@ def build_map(cfg: Config, client: ApiClient, version: str = "",
     add_logs_to_map(amap, cfg.logs_90d)
     inv = build_inventory(InventoryInputs(amap, cfg.logs_90d, cfg.telemetry, cfg.openapi, cfg.routes,
                                           cfg.source_snapshot), version, previous)
-    return Recon(amap, inv.labels, emit_openapi(amap, inv.labels, "Inferred API"), steps, inv)
+    spec = emit_openapi(amap, inv.labels, "Inferred API", version,
+                        excluded={e["endpoint"] for e in inv.excluded})
+    return Recon(amap, inv.labels, spec, steps, inv)

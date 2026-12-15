@@ -33,6 +33,7 @@ class Label:
     sources: tuple[str, ...] = field(default_factory=tuple)
     change: str = "baseline"  # baseline | new | changed | unchanged
     change_reason: str = ""
+    previous: dict | None = None  # this route in the last deploy's inventory, if it was there
 
 
 def activity(hits_window: int, telemetry_status: str) -> str:
