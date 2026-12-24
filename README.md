@@ -14,32 +14,40 @@ priced in business terms, routed to an owner, and **auto-retested after the fix*
 only against our own synthetic target, through one safety gateway (scope allowlist, rate limit,
 human approval queue, kill switch, hash-chained audit log).
 
-> **Status: v1 MVP, runs end to end.** 8 property checks, recorded-replay LLM, minimal control room.
-> Honest numbers and limits are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+Round 2 focuses on **identity compromise**: password reset abuse, email change without fresh proof,
+sessions that survive logout, and copied-cookie replay. These are broken business rules, not bad
+inputs, so payload scanners miss them. For an email-change bug Preflight chains the steps into a
+**full account takeover** on a disposable synthetic victim and stops at a read-only proof.
+
+> **Status: Round 2, runs end to end.** 11 property checks (3 of them identity checks), recorded-replay
+> LLM with a rule-based planner, minimal control room. Honest numbers and limits are in
+> [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Quickstart
 
 ```bash
 make install        # python deps (3.11+)
-make test           # 170 tests incl. the egress / seed-isolation / no-auto-approve guards
-make demo           # the full loop, offline, ~1 minute; prints a scoreboard
+make test           # 799 tests incl. the egress / seed-isolation / no-auto-approve guards
+make demo           # the full loop, offline, about 2 minutes; prints a scoreboard
 make demo-live      # same, keeps the control room up at http://127.0.0.1:8001 (Ctrl-C to stop)
 make demo-live MANUAL=1   # no scripted operator: you confirm and approve in the UI
 ```
 
-**What `make demo` does (about a minute):** starts the synthetic target and the control room,
+**What `make demo` does (about 2 minutes):** starts the synthetic target and the control room,
 simulates a deploy of `v1.0.0` (vulnerable), detects it, maps the API and builds an inventory (the
 legacy v0 route is *zombie*: documented, deployed and silent for 30 days of complete logs; the debug and
 webhook routes are *shadow*: live but undocumented), replays the recorded LLM proposals, waits for a
-human to confirm the invariants, runs 8 checks (5 produce proven findings), files 5 tickets, then
-"ships" `v1.1.0` (fixed), detects it, re-runs each stored reproduction and closes all 5 tickets, and
+human to confirm the invariants, runs 11 checks (8 produce proven findings, 3 of them identity
+findings and 2 of those full account takeovers), files 8 tickets, then
+"ships" `v1.1.0` (fixed), detects it, re-runs each stored reproduction and closes all 8 tickets, and
 finally sweeps every check on the fixed build (0 false positives). After the first round of checks it
 crawls the reads as each role and introspects the routes (read-only, about 100 requests), and it keeps
 the application knowledge graph up to date for both deploys. Output: `out/tickets/*.md`,
 `out/audit.jsonl`, `out/openapi.json` (inferred from discovery, each part marked confirmed or
 inferred), `out/inventory.json`, `out/inventory_report.md` (shadow and zombie routes with owner and
 recommendation),
-`out/knowledge_graph.json` and `docs/BENCHMARKS.md`. On 2026-12-15 one run took 66 s, against 45 s before the graph was added.
+`out/knowledge_graph.json` and `docs/BENCHMARKS.md`. On 2026-12-24 a run at commit `2fbd03f` took
+126 s, against 66 s on 2026-12-15 before the identity checks were added.
 
 The scripted stand-in for the human is called `demo-operator` and is announced on screen. It lives in
 `demo/`, outside the agent package.
@@ -157,13 +165,46 @@ flowchart TD
     E -- yes --> F["FINDING: ticket filed"]
 ```
 
-## The 8 property checks
+## The 11 property checks
 
 From [specs/invariants.md](specs/invariants.md) (team-authored): INV-01 refund never exceeds amount
 paid, INV-02 tenant isolation on read, INV-03 role boundary, INV-04 charged price equals quote,
 INV-05 no double refund, INV-06 valid state transitions, INV-07 ownership required to modify,
 INV-08 no sensitive-field exposure. Each check is a normal flow plus **one** controlled variation
 that asserts the safe behaviour holds on our own app. It is a property check, not a payload library.
+
+The identity checks added in Round 2:
+
+| Check | Rule | Variations |
+|---|---|---|
+| INV-09 `recovery_binding` | a reset token works only for its own account, once | `swapped_account`, `reused_token` |
+| INV-10 `identity_change_proof` | an email change needs fresh proof and confirmation from the new address | `no_fresh_proof`, `unconfirmed_change` |
+| INV-11 `session_revocation` | logout, password change and reset end copied sessions | `after_logout`, `after_password_change`, `after_reset` |
+
+Every identity trial uses a new synthetic victim that owns nothing. Reset confirmation, email change
+and password change each need a human approval. Cookie and token theft are simulated, and the ticket
+says so. A missing endpoint, a denied approval, no free victim, or a 429/5xx answer is inconclusive,
+never clean.
+
+## Sample takeover chain (INV-10, generated by `make demo`)
+
+```
+INV-10: PATCH /api/v1/agency/profile/email violates 'identity_change_proof'
+Status: Resolved · Severity: critical · Owner: identity-and-access (iam@waypoint.test)
+Impact: an attacker can take over another user's account: in both trials the attacker's own login
+        returned the victim's user id
+Violation (no_fresh_proof, trial 1; trial 2 repeats it on a fresh victim):
+  attacker  PATCH /api/v1/agency/profile/email            -> 200  (copied session, no password)
+  attacker  POST  /api/v1/auth/password-reset/request     -> 202  (to the attacker's address)
+  attacker  GET   /_mail/messages                         -> 200  (the attacker's own inbox)
+  attacker  POST  /api/v1/auth/password-reset/confirm     -> 200
+  attacker  POST  /api/v1/auth/login                      -> 200
+  attacker  GET   /api/v1/me                              -> 200  (the victim's account: stop here)
+Simulated: the test copied the victim's session cookie and CSRF token; how they could be stolen was
+           not tested.
+Suggested fix: Require the current password (or a recent step-up) before an email change, keep the
+               old address active until the new one confirms a single-use link, and notify the old address.
+```
 
 ## Sample ticket (generated by `make demo`)
 
@@ -192,7 +233,7 @@ History: opened (v1.0.0, reproduced 2x) -> resolved (v1.1.0: invariant holds, no
 | Scope allowlist | `scope.yaml`, localhost only | one canonical URL is checked, approved and sent; refusals audited; SHA-256 of policy files trips the kill switch on tamper |
 | LLM channel | separate allowlist, **empty by default** | the demo never needs it; live mode needs an explicit `llm_hosts` entry, and only `POST https://api.anthropic.com/v1/messages` can ever be reached |
 | Rate limit + backoff | `limits.yaml` | token bucket; exponential backoff on p90 latency or 5xx rate |
-| Human approval | `reserved_actions.yaml` | pay / cancel / refund / role change / supplier callback held; approval is bound to the exact request and caller, single use, expiring, and names the person in the audit log |
+| Human approval | `reserved_actions.yaml` | pay / cancel / refund / role change / supplier callback / reset confirmation / email change / password change held; approval is bound to the exact request and caller, single use, expiring, and names the person in the audit log |
 | No auto-approve | `approval.py`, `rulebook.py` | `tests/test_no_auto_approve.py` fails the build if agent code approves or confirms |
 | Kill switch | in-memory flag + `out/KILL` | checked before every send and during every wait |
 | Audit | `out/audit.jsonl` | hash chain; secrets redacted; prompt version and model logged per LLM action |
@@ -202,14 +243,22 @@ Details: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Benchmarks (seeded synthetic target)
 
+One run of `make demo` at commit `2fbd03f`, 2026-12-24. An earlier run that day on the same code
+matched every row except requests sent (624):
+
 | Metric | Result |
 |---|---|
-| Seeded issues found | **6 / 20** (S01, S04, S08, S09, S15, S17) |
-| Findings that match a seeded issue | 5 of 5 |
+| Proven findings | **8** (3 identity, 2 of them full account takeovers) |
+| Seeded issues found | **7 / 20** on the private seed list (S01, S04, S08, S09, S15, S17, S19) |
+| Findings that match a seeded issue | 8 of 8 |
 | False positives on the fixed build | 0 |
-| Deploy to first proof | ~7 s |
-| Tickets auto-closed after the fix | 5 / 5 |
+| Deploy to first proof | 5.8 s (also 5.8 s in the earlier run; it varies between runs) |
+| Tickets auto-closed after the fix | 8 / 8 |
 | Out-of-scope requests sent | 0 |
+| Requests sent / held for approval | 630 / 100 |
+
+The identity checks also proved target bugs S21 to S25. They are not in the recall figure because
+the private seed list still covers S01 to S20 only.
 
 Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
@@ -221,13 +270,18 @@ Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMAR
 - **The LLM step is a replay of hand-authored fixtures** in `demo/recordings/`, labelled as such in the
   UI, the audit log and the benchmarks. Model quality is unmeasured. A live Anthropic provider exists
   but is untested against the real API and is closed by default.
-- **Recall is 6/20.** The spec's 8 checks cover fewer issues than first estimated; injection,
-  session/auth and server-side classes are out of MVP scope. INV-04, 06 and 07 are clean on the
-  vulnerable build because the target already enforces those rules.
+- **Recall is 7/20 on the seed list.** Injection and server-side classes (SSRF, file upload) are out
+  of scope; Round 2 goes deep on business logic and identity instead. INV-04, 06 and 07 are clean on
+  the vulnerable build because the target already enforces those rules. The seed list has not yet
+  been extended with the identity bugs S21 to S28.
+- **Identity attacks are simulated where they would need theft.** Copied cookies and tokens are
+  taken from our own synthetic sessions; how they could be stolen is not tested, and tickets say so.
+- **The live LLM is not the default yet**, and no one outside the team has planted bugs blind. Both
+  are next.
 - Recon reads a regex-parsed bundle, a recorded HAR and logs. The knowledge graph adds a read-only
   role crawl of the bundle's calls and OPTIONS introspection (see `docs/KNOWLEDGE_GRAPH.md`); there is
   no headless browser.
-- Each state-changing step needs a human approval (57 in the demo, scripted by `demo-operator`).
+- Each state-changing step needs a human approval (100 in the demo, scripted by `demo-operator`).
 - Severity amounts are assumptions for the synthetic app, not TBO figures.
 
 ## Layout
@@ -236,14 +290,16 @@ Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMAR
 preflight/   agent: safety (gateway, approvals, kill switch, audit), recon (bundle, HAR, logs, role
              crawl, introspection, router dump), inventory, knowledge (application graph),
              discovery (invariant schema, proposer, rulebook), llm, planning, execution (flow,
-             8 checks, verifier), triage, reporting, orchestrator, ui
+             11 checks incl. identity_checks, verifier), identity (synthetic personas), triage,
+             reporting, orchestrator, ui
 target/      synthetic B2B travel API (FastAPI), vulnerable/fixed deploys, traffic generator
 specs/       invariants.md: the team-authored property checks
 seeds/       defender-only ground truth (git-ignored)
 demo/        make demo runner, config, recorded LLM responses
 bench/       scorer that compares tickets with the ground truth
 tests/       unit tests, live end-to-end tests, and the build-failing guards
-docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH, API_INVENTORY
+docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH, API_INVENTORY,
+             ROUND2_ARCHITECTURE, IDENTITY_THREAT_MODEL, ACCEPTANCE_MATRIX, ROUND2_BASELINE_AUDIT
 ```
 
 ## Ownership
