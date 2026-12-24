@@ -53,6 +53,9 @@ def severity(f: Finding, cfg: dict[str, Any] | None = None) -> tuple[str, list[s
     if any(re.search(cfg["secret_field_regex"], x, re.I) for x in fields) and lvl < len(levels) - 1:
         lvl += 1
         why.append("secrets or credentials are exposed")
+    if f.impact.get("account_takeover"):
+        lvl = len(levels) - 1
+        why.append("account takeover proven in both trials")
     if f.impact.get("cross_tenant"):
         why.append("crosses tenant boundaries")
     return levels[lvl], why
@@ -70,6 +73,13 @@ def impact_text(f: Finding, cfg: dict[str, Any] | None = None) -> str:
         parts.append("one agency can reach another agency's data or bookings")
     if f.impact.get("privilege"):
         parts.append("a low-privilege role can perform admin-only actions")
+    if f.impact.get("account_takeover"):
+        parts.append("an attacker can take over another user's account: in both trials the attacker's own "
+                     "login returned the victim's user id")
+    elif "account_takeover" in f.impact:
+        parts.append("an account's identity protection is broken; a takeover by login was not proven")
+    if f.impact.get("persistent_access"):
+        parts.append("a copied session keeps reading the account after the owner tried to end it")
     if f.impact.get("data_exposure"):
         parts.append("sensitive fields exposed: " + ", ".join(f.impact.get("fields", [])[:6]))
     return "; ".join(parts) or "business rule violated"

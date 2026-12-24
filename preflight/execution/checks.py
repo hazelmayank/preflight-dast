@@ -1,4 +1,7 @@
-"""The 8 MVP property checks, one per invariant in specs/invariants.md.
+"""The property checks, one per invariant in specs/invariants.md.
+
+INV-01 to INV-08 are here. The multi-step identity checks, INV-09 to INV-11, are in identity_checks.py; the
+registry below lists all of them.
 
 Each check runs the normal flow (which must behave correctly: that is the control) and then ONE
 controlled variation, and asserts the safe behaviour from the spec. A check returns a CheckResult;
@@ -18,6 +21,7 @@ import yaml
 from preflight.discovery.invariant_schema import CheckPlan
 
 from .client import Exchange, Inconclusive
+from .identity_checks import inv09_recovery_binding, inv10_identity_change, inv11_session_revocation
 from .oracle import CheckContext, CheckResult, fill, first_param
 
 SENSITIVE_CFG = Path(__file__).with_name("sensitive_fields.yaml")
@@ -241,4 +245,7 @@ REGISTRY = {
     "valid_transitions": inv06_valid_transitions,
     "ownership_modify": inv07_ownership_modify,
     "no_sensitive_exposure": inv08_no_sensitive_exposure,
+    "recovery_binding": inv09_recovery_binding,
+    "identity_change_proof": inv10_identity_change,
+    "session_revocation": inv11_session_revocation,
 }

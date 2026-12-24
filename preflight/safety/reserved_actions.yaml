@@ -19,3 +19,14 @@ reserved:
   - name: supplier_callback
     methods: [POST, PUT, PATCH]
     path_regex: '/webhooks?(/|$)'
+  # Identity changes. A reset request only puts a message in a synthetic mailbox and a logout only ends the
+  # caller's own session, so neither is held.
+  - name: password_reset_confirm
+    methods: [POST, PUT, PATCH]
+    path_regex: 'reset/confirm$'
+  - name: email_change
+    methods: [POST, PUT, PATCH]
+    path_regex: '/(email|email-change)(/|$)'
+  - name: password_change
+    methods: [POST, PUT, PATCH]
+    path_regex: '/password$'

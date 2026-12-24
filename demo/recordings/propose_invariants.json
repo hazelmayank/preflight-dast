@@ -1,7 +1,7 @@
 {
  "source": "hand-authored fixture (not produced by a live model)",
  "model": "none",
- "prompt_version": "invariants-v1",
+ "prompt_version": "invariants-v2",
  "response": {
   "invariants": [
    {
@@ -115,6 +115,58 @@
     "evidence": [
      "invoice responses name a customer",
      "a debug route was seen only in traffic logs"
+    ]
+   },
+   {
+    "id": "INV-09",
+    "kind": "recovery_binding",
+    "statement": "a password reset works only with an unused proof that was issued to that same account",
+    "method": "POST",
+    "endpoint": "/api/v1/auth/password-reset/confirm",
+    "params": {
+     "reset_request": "/api/v1/auth/password-reset/request",
+     "whoami": "/api/v1/me"
+    },
+    "confidence": 0.85,
+    "evidence": [
+     "reset confirm takes a token and a new password",
+     "the journey requests a reset before confirming it"
+    ]
+   },
+   {
+    "id": "INV-10",
+    "kind": "identity_change_proof",
+    "statement": "an account's email changes only after fresh proof by its owner and confirmation from the new address",
+    "method": "PATCH",
+    "endpoint": "/api/v1/agency/profile/email",
+    "params": {
+     "step_up": "/api/v1/auth/step-up",
+     "email_confirm": "/api/v1/agency/profile/email/confirm",
+     "whoami": "/api/v1/me",
+     "reset_request": "/api/v1/auth/password-reset/request",
+     "reset_confirm": "/api/v1/auth/password-reset/confirm"
+    },
+    "confidence": 0.8,
+    "evidence": [
+     "the journey steps up before the email change",
+     "a separate confirm route takes a token"
+    ]
+   },
+   {
+    "id": "INV-11",
+    "kind": "session_revocation",
+    "statement": "logout, password change and password reset end every session they should, including copied cookies",
+    "method": "POST",
+    "endpoint": "/api/v1/auth/logout",
+    "params": {
+     "password_change": "/api/v1/me/password",
+     "whoami": "/api/v1/me",
+     "reset_request": "/api/v1/auth/password-reset/request",
+     "reset_confirm": "/api/v1/auth/password-reset/confirm"
+    },
+    "confidence": 0.8,
+    "evidence": [
+     "logout, password change and password reset routes are all in the map"
     ]
    }
   ]

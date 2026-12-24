@@ -7,7 +7,7 @@ Every weakness is behind its own ``vulnerable("Sxx")`` switch, like the rest of 
 * S22 a reset token can be used again
 * S23 an email change needs no step-up (no fresh proof of the current password)
 * S24 an email change applies before the new address confirms it
-* S25 sessions survive a password reset
+* S25 sessions survive a password reset or a password change
 * S26 a reset token never expires
 * S27 reset tokens are sequential six-digit numbers
 * S28 step-up does not rotate the session id
@@ -194,6 +194,11 @@ class ResetConfirmIn(BaseModel):
     email: str | None = None
 
 
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
 class StepUpIn(BaseModel):
     password: str
 
@@ -252,6 +257,21 @@ async def password_reset_confirm(body: ResetConfirmIn):
         revoke_user_sessions(uid)
     deliver(world.users[uid].email, "password_changed", "Your Waypoint password was changed")
     return {"status": "password_reset"}
+
+
+# ------------------------------------------------------------------------ password change
+@router.post("/api/v1/me/password")
+async def change_password(body: PasswordChangeIn, request: Request):
+    sess = current_session(request)
+    if not check_password(sess.uid, body.current_password):
+        fail(401, "invalid credentials")
+    if len(body.new_password) < CONFIG.password_min:
+        fail(422, f"password must be at least {CONFIG.password_min} characters")
+    world.credentials[sess.uid] = store.credential(sess.uid, body.new_password)
+    if not vulnerable("S25"):  # S25: the account's other sessions survive the change
+        revoke_user_sessions(sess.uid, keep=sess.id)
+    deliver(world.users[sess.uid].email, "password_changed", "Your Waypoint password was changed")
+    return {"status": "password_changed"}
 
 
 # ------------------------------------------------------------------------------- step-up

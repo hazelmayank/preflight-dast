@@ -180,6 +180,8 @@ export const testSupplier = (url) => call("POST", "/suppliers/test-connection", 
 export const requestPasswordReset = (email) => call("POST", "/auth/password-reset/request", {email});
 export const confirmPasswordReset = (token, new_password) =>
   call("POST", "/auth/password-reset/confirm", {token, new_password});
+export const changePassword = (current_password, new_password) =>
+  call("POST", "/me/password", {current_password, new_password});
 export const stepUp = (password) => call("POST", "/auth/step-up", {password});
 export const changeEmail = (new_email) => call("PATCH", "/agency/profile/email", {new_email});
 export const confirmEmail = (token) => call("POST", "/agency/profile/email/confirm", {token});

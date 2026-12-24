@@ -49,7 +49,11 @@ class TicketStore:
     def file(self, tri: Triaged, plan: CheckPlan, version: str, seconds_to_proof: float) -> dict:
         """Create a ticket, or record a repeat sighting on the existing one (dedupe)."""
         if existing := self.find_by_key(tri.dedupe_key):
-            self.add_history(existing["id"], "seen again", f"re-detected on {version}")
+            new = [v for v in tri.finding.variations if v not in existing.get("variations", [])]
+            if new:  # the retest must cover them too
+                self._extend(existing["id"], new, tri)
+            self.add_history(existing["id"], "seen again", f"re-detected on {version}"
+                             + (f"; newly proven: {', '.join(new)}" if new else ""))
             return self.get(existing["id"])
         f = tri.finding
         fixes = yaml.safe_load(FIXES.read_text(encoding="utf-8"))
@@ -61,6 +65,7 @@ class TicketStore:
             "method": f.method, "endpoint": f.endpoint, "impact": tri.impact,
             "evidence": {"control": f.control, "proof": f.proof}, "reproduced": f.reproduced,
             "curl": f.curl, "suggested_fix": fixes[f.kind], "plan": plan.model_dump(),
+            "variations": f.variations, "coverage": f.coverage, "simulated": f.simulated,
             "opened_on_version": version, "opened_at": _now(),
             "seconds_deploy_to_proof": round(seconds_to_proof, 1),
             "history": [{"ts": _now(), "event": "opened",
@@ -69,6 +74,19 @@ class TicketStore:
         self._write(self.all() + [ticket])
         self._render(ticket)
         return ticket
+
+    def _extend(self, ticket_id: str, new: list[str], tri: Triaged) -> None:
+        f, tickets = tri.finding, self.all()
+        for t in tickets:
+            if t["id"] == ticket_id:
+                t["variations"] = t.get("variations", []) + new
+                t["coverage"] = t.get("coverage", {}) | f.coverage
+                t["simulated"] = list(dict.fromkeys(t.get("simulated", []) + f.simulated))
+                for part, found in (("proof", f.proof), ("control", f.control)):
+                    t["evidence"][part] += [e for e in found
+                                            if any(e["label"].startswith(f"[{v},") for v in new)]
+                t.update(severity=tri.severity, severity_reasons=tri.severity_reasons, impact=tri.impact)
+        self._write(tickets)
 
     def add_history(self, ticket_id: str, event: str, detail: str, status: str | None = None) -> None:
         tickets = self.all()
@@ -89,18 +107,25 @@ class TicketStore:
                     f"-> HTTP {e['status']}\n  - request: `{json.dumps(e['request_body'])}`\n"
                     f"  - response: `{e['response'][:300]}`")
 
+        variations = []
+        if t.get("variations"):
+            variations = ["## Variations tested", *[f"- `{n}`: {s}" for n, s in t["coverage"].items()], "",
+                          "## What was simulated", *[f"- {s}" for s in t["simulated"]], ""]
         lines = [
             f"# {t['title']}", "",
             f"**Status:** {t['status']} · **Severity:** {t['severity']} · "
             f"**Owner:** {t['owner']['team']} ({t['owner']['contact']})", "",
             "## Business impact", t["impact"], "",
             "## Why this severity", *[f"- {r}" for r in t["severity_reasons"]], "",
+            *variations,
             "## Evidence", f"Reproduced {t['reproduced']}x; the normal flow (control) passed.", "",
             "**Normal flow (control)**", *[ex(e) for e in t["evidence"]["control"]], "",
             "**Violation**", *[ex(e) for e in t["evidence"]["proof"]], "",
             "## Reproduce", "```", t["curl"], "```",
-            "_The request needs the prior booking state described by the normal flow; the token "
-            "placeholder is never stored._", "",
+            ("_This is the deciding request. Run the steps listed under Violation in order first; "
+             "credentials are never stored._" if t.get("variations") else
+             "_The request needs the prior booking state described by the normal flow; the token "
+             "placeholder is never stored._"), "",
             "## Suggested fix", t["suggested_fix"], "",
             "## History", *[f"- {time.strftime('%H:%M:%S', time.localtime(h['ts']))} · "
                             f"**{h['event']}**: {h['detail']}" for h in t["history"]],

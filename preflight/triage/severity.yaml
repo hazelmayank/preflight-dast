@@ -10,6 +10,9 @@ base:
   role_boundary: high           # privilege
   ownership_modify: high
   no_sensitive_exposure: medium # data exposure
+  recovery_binding: high        # a proven account takeover is always critical, whatever the base
+  identity_change_proof: high
+  session_revocation: high      # a copied session outlives the owner's attempt to end it
 money_over_inr: 10000           # a per-attempt money impact at or above this raises severity one level
 secret_field_regex: 'secret|jwt|key|token|password|card'   # exposed secrets raise severity one level
 assumed_exploits_per_day: 10    # used only to illustrate daily exposure; labelled as an assumption

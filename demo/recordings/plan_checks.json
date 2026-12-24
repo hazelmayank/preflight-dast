@@ -1,7 +1,7 @@
 {
  "source": "hand-authored fixture (not produced by a live model)",
  "model": "none",
- "prompt_version": "plan-v1",
+ "prompt_version": "plan-v2",
  "response": {
   "plans": [
    {
@@ -82,6 +82,44 @@
      ]
     },
     "rationale": "responses never expose sensitive fields or secrets to unentitled callers"
+   },
+   {
+    "invariant_id": "INV-09",
+    "check": "recovery_binding",
+    "method": "POST",
+    "endpoint": "/api/v1/auth/password-reset/confirm",
+    "params": {
+     "reset_request": "/api/v1/auth/password-reset/request",
+     "whoami": "/api/v1/me"
+    },
+    "rationale": "a password reset works only with an unused proof that was issued to that same account"
+   },
+   {
+    "invariant_id": "INV-10",
+    "check": "identity_change_proof",
+    "method": "PATCH",
+    "endpoint": "/api/v1/agency/profile/email",
+    "params": {
+     "step_up": "/api/v1/auth/step-up",
+     "email_confirm": "/api/v1/agency/profile/email/confirm",
+     "whoami": "/api/v1/me",
+     "reset_request": "/api/v1/auth/password-reset/request",
+     "reset_confirm": "/api/v1/auth/password-reset/confirm"
+    },
+    "rationale": "an account's email changes only after fresh proof by its owner and confirmation from the new address"
+   },
+   {
+    "invariant_id": "INV-11",
+    "check": "session_revocation",
+    "method": "POST",
+    "endpoint": "/api/v1/auth/logout",
+    "params": {
+     "password_change": "/api/v1/me/password",
+     "whoami": "/api/v1/me",
+     "reset_request": "/api/v1/auth/password-reset/request",
+     "reset_confirm": "/api/v1/auth/password-reset/confirm"
+    },
+    "rationale": "logout, password change and password reset end every session they should, including copied cookies"
    }
   ]
  }

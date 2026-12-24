@@ -33,6 +33,7 @@ class Exchange:
     approval_id: str | None = None
     raw: str = field(default="", repr=False)  # unredacted; never persisted
     headers: dict[str, str] = field(default_factory=dict, repr=False)  # response headers; never persisted
+    auth: str = ""  # how the caller identified itself: bearer | cookie | none
 
     @property
     def ok(self) -> bool:
@@ -48,8 +49,8 @@ class Exchange:
         """Redacted, size-capped record safe to store in a ticket."""
         return {"label": self.label, "actor": self.actor, "method": self.method,
                 "path": redact_url(self.path), "url": redact_url(self.url), "status": self.status,
-                "request_body": redact_json(self.request_body), "approval_id": self.approval_id,
-                "response": redact_text(self.raw, 600)}
+                "auth": self.auth, "request_body": redact_json(self.request_body),
+                "approval_id": self.approval_id, "response": redact_text(self.raw, 600)}
 
 
 class ApiClient:
@@ -61,9 +62,14 @@ class ApiClient:
 
     def call(self, method: str, path: str, *, token: str | None = None, json: Any = None,
              params: dict[str, Any] | None = None, label: str = "", actor: str = "",
-             purpose: str = "") -> Exchange:
+             purpose: str = "", cookie: str | None = None,
+             headers: dict[str, str] | None = None) -> Exchange:
         url = self.base + path
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = dict(headers or {})
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if cookie:
+            headers["Cookie"] = cookie
         approval_id = None
         resp = None
         key = uuid.uuid4().hex  # one logical call reaches the target at most once
@@ -80,7 +86,8 @@ class ApiClient:
         if resp is None:
             raise Inconclusive(f"{label}: approval did not release the request")
         return Exchange(label, actor, method.upper(), path, url, resp.status, json,
-                        approval_id, resp.text, {k.lower(): v for k, v in resp.headers.items()})
+                        approval_id, resp.text, {k.lower(): v for k, v in resp.headers.items()},
+                        "bearer" if token else "cookie" if cookie else "none")
 
     def _wait(self, approval_id: str, label: str) -> str:
         if self.on_wait:

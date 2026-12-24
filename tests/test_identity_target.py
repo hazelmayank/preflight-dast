@@ -496,3 +496,53 @@ def test_deploy_reset_also_restores_identity_state(client):
     sign_in(client, victim_email(44))
     deploy(client, "fixed")
     assert world.digest() == clean and bugs.state.mode == "fixed"
+
+
+# ---------------------------------------------------------------------------- password change
+PASSWORD_CHANGE = "/api/v1/me/password"
+
+
+def test_fixed_password_change_keeps_only_the_current_session(fixed):
+    victim = victim_email(40)
+    here, there = sign_in(fixed, victim), sign_in(fixed, victim)
+    copied = other_client(there["token"])
+    bystander = sign_in(fixed, victim_email(41))
+    r = fixed.post(PASSWORD_CHANGE, headers=bearer(here),
+                   json={"current_password": persona_password(victim), "new_password": "Changed-pw-40!"})
+    assert r.status_code == 200
+    assert fixed.get(ME, headers=bearer(here)).status_code == 200  # the device that changed it stays in
+    assert fixed.get(ME, headers=bearer(there)).status_code == 401
+    assert copied.get(ME).status_code == 401
+    assert fixed.get(ME, headers=bearer(bystander)).status_code == 200
+    assert sign_in(fixed, victim, "Changed-pw-40!")["token"]
+    assert latest(fixed, victim, "password_changed")
+
+
+def test_password_change_survivors_in_the_vulnerable_build(vulnerable):
+    victim = victim_email(42)
+    here, there = sign_in(vulnerable, victim), sign_in(vulnerable, victim)
+    copied = other_client(there["token"])
+    vulnerable.post(PASSWORD_CHANGE, headers=bearer(here),
+                    json={"current_password": persona_password(victim), "new_password": "Changed-pw-42!"})
+    assert copied.get(ME).json()["email"] == victim  # S25
+
+
+def test_password_change_needs_the_current_password(either):
+    victim = victim_email(43)
+    s = sign_in(either, victim)
+    r = either.post(PASSWORD_CHANGE, headers=bearer(s),
+                    json={"current_password": "wrong-password", "new_password": "Changed-pw-43!"})
+    assert r.status_code == 401
+    assert sign_in(either, victim)["token"]  # the old password still works
+
+
+def test_password_change_enforces_length_and_needs_a_session(either):
+    s = sign_in(either, victim_email(44))
+    r = either.post(PASSWORD_CHANGE, headers=bearer(s),
+                    json={"current_password": persona_password(victim_email(44)), "new_password": "short"})
+    assert r.status_code == 422
+    change = {"current_password": "x", "new_password": "y" * 12}
+    stranger = other_client()  # no session at all
+    assert stranger.post(PASSWORD_CHANGE, json=change).status_code == 401
+    cookie_only = other_client(s["token"])  # a cookie without its CSRF token cannot write
+    assert cookie_only.post(PASSWORD_CHANGE, json=change).status_code == 403

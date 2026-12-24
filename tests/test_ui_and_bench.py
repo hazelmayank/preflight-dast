@@ -9,7 +9,7 @@ from preflight.discovery.rulebook import Rulebook
 from preflight.llm import RecordedLLM
 from preflight.safety.approval import ApprovalQueue
 from preflight.ui.server import app
-from tests.test_invariant_proposals import REC
+from tests.test_invariant_proposals import ALL, REC
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def test_state_and_human_actions(ui, api_map_dict):
     rec = q.request("refund", "POST", "http://127.0.0.1:8000/x/refunds", "fp", "agent", "t")
 
     s = client.get("/api/state").json()
-    assert len(s["awaiting_confirmation"]) == 8 and s["low_confidence"] == ["INV-08"]
+    assert s["awaiting_confirmation"] == ALL and s["low_confidence"] == ["INV-08"]
     assert s["pending_approvals"][0]["id"] == rec["id"]
 
     assert client.post(f"/api/approvals/{rec['id']}/approve", json={"by": ""}).status_code == 422
@@ -57,11 +57,23 @@ def test_scorer_matches_tickets_to_seeds(tmp_path):
     assert r["found_ids"] == ["S08", "S15", "S17"] and r["found"] == 3 and r["total"] == 20
     assert r["unmatched_findings"] == ["FIND-INV-99"] and round(r["precision"], 2) == 0.67
     assert any(m["id"] == "S12" and "out of MVP" in m["reason"] for m in r["misses"])
-    assert set(SEED_MAP) == {"INV-01", "INV-02", "INV-03", "INV-05", "INV-08"}
+    assert set(SEED_MAP) == {"INV-01", "INV-02", "INV-03", "INV-05", "INV-08", "INV-09", "INV-10", "INV-11"}
     report = tmp_path / "B.md"
     write_report(r, report)
     text = report.read_text()
     assert "Not blind" in text and "S12" in text
+
+
+def test_scorer_credits_only_the_proven_variations(tmp_path):
+    seeds = tmp_path / "seeds.yaml"
+    seeds.write_text("seeds:\n" + "\n".join(
+        f"  - {{id: S{i:02d}, class: auth_session, title: t{i}}}" for i in (19, 21, 22, 25)))
+    (tmp_path / "tickets.json").write_text(json.dumps(
+        [{"id": "FIND-INV-09", "invariant_id": "INV-09", "variations": ["reused_token"]},
+         {"id": "FIND-INV-11", "invariant_id": "INV-11", "variations": ["after_reset"]}]))
+    r = score(tmp_path, seeds)
+    assert r["found_ids"] == ["S22", "S25"]  # S21 and S19 were not proven by these variations
+    assert r["unmatched_findings"] == [] and r["proven_but_unlisted"] == []
 
 
 def test_scorer_degrades_gracefully_without_the_private_ground_truth(tmp_path):

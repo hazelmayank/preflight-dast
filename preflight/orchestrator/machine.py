@@ -13,13 +13,14 @@ import json
 import time
 from typing import Any
 
-from preflight.discovery.invariant_schema import CheckPlan
+from preflight.discovery.invariant_schema import CATALOGUE, VARIATIONS, CheckPlan
 from preflight.discovery.invariants import propose_invariants
 from preflight.discovery.rulebook import Rulebook
 from preflight.execution.client import ApiClient
 from preflight.execution.flow import Flow
 from preflight.execution.oracle import CheckContext
 from preflight.execution.verifier import verify
+from preflight.identity.personas import load_personas
 from preflight.inventory.builder import load_previous, order_checks
 from preflight.inventory.openapi_emitter import emit_openapi
 from preflight.inventory.policy import load_policy as load_inventory_policy
@@ -50,6 +51,8 @@ class Orchestrator:
         self.rulebook = Rulebook(cfg.out_dir / "rulebook.json")
         self.tickets = TicketStore(cfg.out_dir)
         self.knowledge = KnowledgeKeeper(cfg, self.client)
+        # One pool for the whole run: a victim used on one deploy is not used again on the next.
+        self.identity = load_personas(cfg.personas) if cfg.personas else None
         self.plans: dict[str, CheckPlan] = {}
         self.recon: Recon | None = None
         self.ctx: CheckContext | None = None
@@ -102,7 +105,8 @@ class Orchestrator:
                      for t in tickets],
             scoreboard={"findings": len(tickets),
                         "resolved": sum(1 for t in tickets if t["status"] == "Resolved"),
-                        "checks_run": len(self.checks), "false_positives_clean_build": self.false_positives,
+                        "checks_run": sum(c["status"] != "not run" for c in self.checks.values()),
+                        "false_positives_clean_build": self.false_positives,
                         "deploy_to_first_proof_s": first},
         )
 
@@ -130,7 +134,7 @@ class Orchestrator:
     def _context(self) -> CheckContext:
         assert self.recon is not None
         return CheckContext(self.client, Flow(self.client, load_steps(self.cfg.har)),
-                            self.cfg.accounts, self.recon.amap.to_dict())
+                            self.cfg.accounts, self.recon.amap.to_dict(), identity=self.identity)
 
     def _deploy_cycle(self) -> None:
         self._to("MAPPING", "building the API map from the bundle, recorded journeys and logs (no spec)")
@@ -160,8 +164,22 @@ class Orchestrator:
         self.gw.audit.append("agent_action", action="plan_checks", llm=self.llm.name,
                              prompt_version=planned.prompt_version, plans=sorted(self.plans),
                              rejected=len(planned.rejected), unplanned=planned.unplanned)
+        self._note_not_run({c.id for c in confirmed}, {c.id for c in proposal.accepted})
         self._run_checks()
         self._active_discovery()
+
+    def _note_not_run(self, confirmed: set[str], proposed: set[str]) -> None:
+        """Every catalogued invariant is accounted for: one that will not run is shown with the reason."""
+        for inv, (kind, _) in CATALOGUE.items():
+            if inv in self.plans:
+                continue
+            why = ("confirmed, but it has no valid check plan" if inv in confirmed else
+                   "a human did not confirm it" if inv in proposed else "no valid proposal for this API")
+            self.checks[inv] = {"check": kind, "endpoint": "", "status": "not run", "reason": why,
+                                "trials": 0, "seconds": 0}
+        if skipped := sorted(set(CATALOGUE) - set(self.plans)):
+            self.gw.audit.append("invariants_not_run", ids=skipped)
+            self._to("PLANNING", f"not run, see the checks table for the reason: {', '.join(skipped)}")
 
     def _map(self) -> None:
         """Build the API map and the inventory, diff it against the last deploy's, and record both."""
@@ -246,12 +264,15 @@ class Orchestrator:
         assert self.ctx is not None and self.snapshot is not None
         for inv in self._ordered():
             plan = self.plans[inv]
-            self._to("CHECKING", f"{inv} {plan.check}: normal flow + one controlled variation")
+            names = VARIATIONS.get(plan.check)
+            what = f"variations {', '.join(names)}" if names else "one controlled variation"
+            self._to("CHECKING", f"{inv} {plan.check}: normal flow + {what}")
             t0 = time.time()
             verdict = verify(self.ctx, plan)
             self.checks[inv] = {"check": plan.check, "endpoint": plan.endpoint,
                                 "status": verdict.status, "reason": verdict.reason,
-                                "trials": verdict.trials, "seconds": round(time.time() - t0, 1)}
+                                "trials": verdict.trials, "seconds": round(time.time() - t0, 1),
+                                **({"variations": verdict.variations} if verdict.variations else {})}
             self.rs.set(waiting_approval=None)
             if verdict.finding:
                 if self.first_proof_s is None:
@@ -310,5 +331,7 @@ class Orchestrator:
             v = verify(self.ctx, self.plans[inv])
             count += 1 if v.status == "finding" else 0
             self.checks[inv]["after_fix"] = v.status
+            if v.variations:
+                self.checks[inv]["after_fix_variations"] = v.variations
         self.false_positives = count
         self._publish()

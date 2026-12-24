@@ -7,3 +7,6 @@ tenant_isolation_read: "Authorise every booking read against the session tenant 
 role_boundary: "Add a server-side role check on admin routes (admin only) and verify the tenant in the path matches the session."
 ownership_modify: "Check that the caller's agency owns the booking before cancel or modify; return 403/404 otherwise."
 no_sensitive_exposure: "Return role-scoped DTOs (strip internal cost/margin/PII for non-entitled roles); remove or protect debug and internal routes."
+recovery_binding: "Take the account only from the stored reset token record, never from the request; mark the token used in the same transaction and refuse it afterwards."
+identity_change_proof: "Require the current password (or a recent step-up) before an email change, keep the old address active until the new one confirms a single-use link, and notify the old address."
+session_revocation: "Keep sessions server-side; delete the session on logout, and delete all of the account's other sessions on a password change or reset, so a copied cookie gets 401."

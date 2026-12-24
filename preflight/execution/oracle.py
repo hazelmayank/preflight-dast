@@ -1,4 +1,4 @@
-"""The oracle interface shared by all 8 property checks.
+"""The oracle interface shared by all property checks.
 
 An oracle runs one normal flow plus one controlled variation through the gateway and reports
 whether the invariant held. Oracles never declare findings; the verifier does that after 2x
@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from preflight.discovery.invariant_schema import CheckPlan
+from preflight.identity.personas import IdentityBench
 
 from .client import ApiClient, Exchange, Inconclusive
 from .flow import Flow, Request
@@ -43,10 +44,20 @@ class CheckResult:
     note: str = ""
     impact: dict[str, Any] = field(default_factory=dict)
     control: list[Exchange] = field(default_factory=list)  # evidence the normal flow behaved
+    variation: str = "default"
+    takeover: bool = False  # the attacker's own session returned the victim's account
+    key: Exchange | None = None  # the deciding request of a multi-step variation
+    simulated: str = ""  # what the test stood in for, shown in the ticket
 
     @property
     def passed(self) -> bool:
         return not self.violated
+
+
+@dataclass(frozen=True)
+class Trial:
+    number: int = 1
+    variation: str = "default"
 
 
 @dataclass
@@ -56,6 +67,8 @@ class CheckContext:
     accounts: list[Account]
     amap: dict[str, Any]
     login_path: str = "/api/v1/auth/login"
+    identity: IdentityBench | None = None  # disposable personas for the identity checks
+    trial: Trial = Trial()
     _logins: dict[str, Login] = field(default_factory=dict)
 
     def login(self, acct: Account) -> Login:

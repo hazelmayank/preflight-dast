@@ -9,6 +9,7 @@ inputs:
   service_inventory: target/service_inventory.yaml   # synthetic DNS / certificate / services (optional)
   openapi: target/data/openapi.json                  # published API documentation (optional)
   telemetry: target/data/telemetry.json              # log export manifest: window and sampling (optional)
+  personas: target/data/personas.json                # disposable synthetic accounts for the identity checks
 out_dir: out
 recordings_dir: demo/recordings
 approval_wait_seconds: 120

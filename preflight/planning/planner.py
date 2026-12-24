@@ -11,7 +11,12 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from preflight.discovery.invariant_schema import CheckPlan, InvariantCandidate, param_problems
+from preflight.discovery.invariant_schema import (
+    ENDPOINT_ROLES,
+    CheckPlan,
+    InvariantCandidate,
+    param_problems,
+)
 from preflight.discovery.prompts import PLAN_PROMPT_VERSION, PLAN_SYSTEM
 from preflight.llm import LLMClient, LLMError
 
@@ -46,6 +51,8 @@ def plan_checks(llm: LLMClient, confirmed: list[InvariantCandidate]) -> PlanResu
                 raise ValueError("plan must use the invariant's kind, method and endpoint")
             if problems := param_problems(plan.check, plan.params):
                 raise ValueError(problems[0])
+            if changed := [r for r in sorted(ENDPOINT_ROLES) if plan.params.get(r) != inv.params.get(r)]:
+                raise ValueError(f"plan must keep the endpoints a human confirmed: {changed}")
         except (ValidationError, ValueError) as exc:
             out.rejected.append({"item": raw, "reason": str(exc)})
             continue

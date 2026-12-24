@@ -30,6 +30,7 @@ class Config:
     openapi: Path | None = None  # optional published API documentation
     telemetry: Path | None = None  # optional export manifest for the 90-day logs
     source_snapshot: Path | None = None  # optional deployed source, read with ast for route diffs
+    personas: Path | None = None  # disposable synthetic accounts for INV-09 to INV-11
 
 
 def load_config(path: Path | str) -> Config:
@@ -57,4 +58,5 @@ def load_config(path: Path | str) -> Config:
         telemetry=rel(raw["inputs"]["telemetry"]) if raw["inputs"].get("telemetry") else None,
         source_snapshot=(rel(raw["inputs"]["source_snapshot"])
                          if raw["inputs"].get("source_snapshot") else None),
+        personas=rel(raw["inputs"]["personas"]) if raw["inputs"].get("personas") else None,
     )

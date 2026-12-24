@@ -59,3 +59,11 @@ applicability:
     - methods: [GET]
       response_fields_any: [passport_no, dob, supplier_cost, internal_margin, password, secret, api_key,
                             jwt_secret, deploy_token, supplier_webhook_key]
+  INV-09:
+    - {steps: [password_reset.confirm]}
+  INV-10:
+    - {steps: [email_change.change, email_change.confirm]}
+  INV-11:
+    - {steps: [password_reset.confirm]}
+    - {methods: [POST], path: '/auth/logout$'}
+    - {methods: [POST], path: '/me/password$'}

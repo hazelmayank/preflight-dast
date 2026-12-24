@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from preflight.llm import LLMClient, LLMError
 
-from .invariant_schema import CATALOGUE, InvariantCandidate, param_problems
+from .invariant_schema import CATALOGUE, ENDPOINT_ROLES, InvariantCandidate, param_problems
 from .prompts import INVARIANTS_PROMPT_VERSION, INVARIANTS_SYSTEM
 
 DEFAULT_LOW_CONFIDENCE = 0.6
@@ -52,6 +52,10 @@ def validate_candidate(raw: Any, known: set[tuple[str, str]]) -> InvariantCandid
     for extra in cand.params.get("related_endpoints", []):
         if not any(p == extra for _, p in known):
             raise ValueError(f"related endpoint {extra} is not in the inferred API map")
+    for role in ENDPOINT_ROLES.keys() & cand.params.keys():
+        path = cand.params[role]
+        if not isinstance(path, str) or (ENDPOINT_ROLES[role], path) not in known:
+            raise ValueError(f"{role} endpoint {path} is not in the inferred API map")
     return cand
 
 
