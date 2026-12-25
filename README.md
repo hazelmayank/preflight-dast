@@ -265,7 +265,8 @@ seeds/       defender-only ground truth (git-ignored)
 demo/        make demo runner, config, recorded LLM responses
 bench/       scorer that compares tickets with the ground truth
 tests/       unit tests, live end-to-end tests, and the build-failing guards
-docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH, INVENTORY
+docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH, INVENTORY,
+             Round 2: ROUND2_ARCHITECTURE, ROUND2_BASELINE_AUDIT, IDENTITY_THREAT_MODEL, ACCEPTANCE_MATRIX
 tools/       optional helpers run by a person, outside the agent (per-role browser HAR recorder)
 ```
 
