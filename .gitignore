@@ -13,3 +13,5 @@ bench/results/[0-9a-f]*.json
 seeds/
 # generated synthetic logs/HAR (rebuilt by `make data`)
 target/data/
+# local explainer-video project (Remotion, voice-over, renders, API key): never committed
+demo-video/
