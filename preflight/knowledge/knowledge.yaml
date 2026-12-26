@@ -51,7 +51,7 @@ applicability:
     - {role_split: true}
     - {path: '/admin/'}
   INV-04:
-    - {steps: [booking_lifecycle.book, booking_lifecycle.pay]}
+    - {steps: [booking_lifecycle.pay]}   # a booking request carries no amount; INV-19 covers its price
   INV-05:
     - {steps: [booking_lifecycle.refund]}
   INV-06:

@@ -360,12 +360,14 @@ def test_four_deploys_new_endpoint_fix_and_regression_in_one_run(rig):
     # only the new endpoint's proposal needed a person after the first deploy
     book = [json.loads(x)["data"] for x in orch.gw.audit.path.read_text().splitlines()
             if json.loads(x)["event"] == "rulebook"]
-    # v1.0.0: 8 from the recorded LLM fixture + 47 knowledge.yaml instances. Issue 6 added 11 of them:
+    # v1.0.0: 8 from the recorded LLM fixture + 43 knowledge.yaml instances. Issue 6 added 11 of them:
     # INV-18..25 (8), INV-06 on ticket, and INV-07 (another agency) on the new coupon and rebook routes.
     # Issue 7 added 24: INV-09..15, INV-26..31 and INV-33..35 (INV-11 on 3 routes) and INV-16 on 7 id reads.
     # Issue 8 added 2: INV-17 on GET /api/v0/bookings/{booking_id} and INV-14 on the retired callback.
+    # Not proposed by rule: INV-08 (needs a person to name the paired endpoints) and INV-04 on
+    # POST /bookings (INV-19 is the price check there).
     # v1.2.0: the new documents read gets INV-02, INV-16 and INV-32 (an anonymous call, new endpoints only).
-    proposed = 55
+    proposed = 51
     assert [b["new"] for b in book] == [proposed, 0, 3, 0]
     assert [b["carried"] for b in book[1:]] == [proposed, proposed, proposed + 3]
     docs_ticket = next(t for t in orch.tickets.all() if t["invariant_id"] == DOCS)
