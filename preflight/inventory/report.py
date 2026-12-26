@@ -23,7 +23,7 @@ import yaml
 from preflight.knowledge.inventory import ServiceInventory
 from preflight.recon.api_map import current_versions
 from preflight.safety.files import read_file, replace_file
-from preflight.triage.triage import owner_for
+from preflight.triage.triage import ticket_owner
 
 from .classifier import Label
 
@@ -77,13 +77,6 @@ def _anonymous(key: str, node: dict[str, Any], probe_hits: dict[str, dict[str, A
             "allowed_methods": node.get("allowed_methods"), "evidence_from": since,
             "note": ("GET with no credentials" + (f", on {since}" if since else "")) if status is not None
             else "no id seen in traffic: not probed"}
-
-
-def _owner(path: str, services: ServiceInventory | None) -> dict[str, str]:
-    if services and (svc := services.service_for(path)):
-        return {"team": svc.owner, "source": f"service inventory ({svc.name})"}
-    o = owner_for(path)
-    return {"team": o.get("team", ""), "contact": o.get("contact", ""), "source": "ownership rules"}
 
 
 def recommend(label: str, anon: dict[str, Any], sensitive: list[dict[str, str]], current: str | None
@@ -140,7 +133,7 @@ def build(labels: list[Label], ctx: Context) -> dict[str, Any]:
             "fields_seen_on": None if node.get("response_fields") else seen.get("seen_on"),
             "current_version": current, "differences": diffs,
             "checks": [{"id": c["id"], "kind": c["kind"], "status": c["status"]} for c in checks],
-            "owner": _owner(path, ctx.services),
+            "owner": ticket_owner(path, ctx.services),  # the same owner a ticket gets
             "recommendation": recommend(lab.label, anon, sensitive, current),
             "found_by": sorted(ctx.found_by.get(lab.endpoint, ())),
             "older_bundles": ctx.dropped.get(lab.endpoint, []),
