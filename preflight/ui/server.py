@@ -24,7 +24,7 @@ from preflight.reporting.tickets import TicketStore
 from preflight.safety.approval import ApprovalQueue, PlanApprovals
 from preflight.safety.killswitch import KillSwitch
 
-from . import decisions
+from . import decisions, views
 
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="Preflight control room", docs_url=None, redoc_url=None, openapi_url=None)
@@ -43,7 +43,7 @@ _SAFETY_CACHE: dict[str, dict[str, Any]] = {}
 _TICKET_HEAVY = ("evidence", "curl", "repro")
 _STATE_FILES = ("state.json", "score.json", "approvals.json", "plan_approvals.json", "rulebook.json",
                 "audit.jsonl", "tickets.json", "plan.json", "inventory.json", "metrics.json",
-                "knowledge_graph.json", "KILL")
+                "knowledge_graph.json", "events.json", "KILL")
 _TAIL_CHUNK = 65536
 
 
@@ -322,6 +322,8 @@ def state(request: Request, response: Response) -> dict[str, Any] | Response:
     audit_tail, audit_next_before, audit_has_more, audit_torn = _audit_tail_with_meta(25)
     safety_events, current_rate = _safety_events_scan(base / "audit.jsonl")
     events = run.get("events") or []
+    pending, pending_plans = queue.pending(), PlanApprovals(base / "plan_approvals.json").pending()
+    awaiting = book.awaiting_confirmation()
     archived_exists = (base / "events.jsonl").exists()
     # Keep recent events in /api/state; older events load via /api/events.
     run_view = {**run, "events": events[-60:], "events_total": len(events),
@@ -331,9 +333,9 @@ def state(request: Request, response: Response) -> dict[str, Any] | Response:
         "run": run_view,
         "score": _json("score.json", {}),
         "metrics": metrics,
-        "pending_approvals": queue.pending(),
-        "pending_plan_approvals": PlanApprovals(base / "plan_approvals.json").pending(),
-        "awaiting_confirmation": book.awaiting_confirmation(),
+        "pending_approvals": pending,
+        "pending_plan_approvals": pending_plans,
+        "awaiting_confirmation": awaiting,
         "low_confidence": book.low_confidence_queue(),
         "audit_tail": audit_tail,
         "audit_next_before": audit_next_before,
@@ -346,6 +348,21 @@ def state(request: Request, response: Response) -> dict[str, Any] | Response:
         "inventory_detail": _inventory_view(inv_doc, run.get("inventory") or []),
         "inventory_hosts": inv_doc.get("hosts") or [],
         "knowledge_summary": _knowledge_summary(kg),
+        "views": _views(base, run, [t for t in tickets if isinstance(t, dict)], kg, inv_doc,
+                        len(pending) + len(pending_plans) + len(awaiting)),
+    }
+
+
+def _views(base: Path, run: dict[str, Any], tickets: list[dict[str, Any]], kg: dict[str, Any],
+           inv_doc: dict[str, Any], waiting: int) -> dict[str, Any]:
+    """The summaries of ``views.py``, from the same files as the rest of the page."""
+    deploys = (_json("events.json", {}) or {}).get("events") or []
+    path = views.attack_path(run, tickets)
+    return {
+        "map": views.agent_map(run, tickets, deploys, kg, inv_doc.get("hosts") or [],
+                               sum(1 for _ in (base / "exports").glob("*.json")), waiting),
+        "attack_path": path, "executive": views.executive(run, tickets, path),
+        "coverage": views.coverage(run, tickets),
     }
 
 

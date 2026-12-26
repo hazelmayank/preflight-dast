@@ -92,6 +92,7 @@ DECISION_FILES = {
     "fixes": _PKG / "reporting" / "fixes.yaml",
     "knowledge": _PKG / "knowledge" / "knowledge.yaml",
     "inventory": _PKG / "inventory" / "inventory.yaml",
+    "coverage": _PKG / "ui" / "coverage.yaml",  # what the UI says is not tested
 }
 USER_AGENT = "Preflight-DAST/0.1 (authorized test of synthetic target)"
 REPLAY_CACHE = 256  # responses kept for idempotent replay
