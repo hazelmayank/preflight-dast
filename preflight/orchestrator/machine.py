@@ -608,8 +608,20 @@ class Orchestrator:
                                  deployed_at=self.t_detect)
         for tid, result in results.items():
             self._to("RETESTING", f"{tid}: {result}")
+        for inv in {t["invariant_id"] for t in todo} & set(self.checks):  # the check table shows it too
+            self.checks[inv].update(self._retest_verdict([results[t["id"]] for t in todo
+                                                          if t["invariant_id"] == inv]))
         self._publish()
         return {t["invariant_id"] for t in todo}
+
+    def _retest_verdict(self, outcomes: list[str]) -> dict[str, Any]:
+        """What the retest of a check's tickets says about the check: clean only when every ticket is
+        resolved, still violated when any ticket is, and otherwise no verdict."""
+        assert self.snapshot is not None
+        status = ("confirmed" if "still_vulnerable" in outcomes
+                  else "rejected" if set(outcomes) == {"resolved"} else "inconclusive")
+        return {"after_fix": status, "latest": {"status": status, "reason": "retest of the open tickets",
+                                                "trials": 1, "version": self.snapshot.version}}
 
     def _settle(self, inv: str, causes: list[str], version: str) -> None:
         """A check that ran in full this cycle settles the open tickets of its invariant: a ticket whose

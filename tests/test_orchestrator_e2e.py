@@ -167,6 +167,10 @@ def test_full_loop_deploy_to_auto_close(rig):
         assert [h["event"] for h in t["history"]] == resolved_by_retest(t)  # was ["opened", "resolved"]
         assert all(h["version"] in ("v1.0.0", "v1.1.0") and h["ts"] for h in t["history"])
         assert t["time_to_fix_s"] >= 0 and t["time_to_retest_s"] >= 0 and t["resolved_on_version"] == "v1.1.0"
+        # the check table agrees with the ticket, also for a check that only the retest ran again
+        check = orch.checks[t["invariant_id"]]
+        assert (check["after_fix"], check["latest"]["status"]) == ("rejected", "rejected")
+        assert check["latest"]["version"] == "v1.1.0"
     inv08 = sorted((t["cause"], t["endpoint"]) for t in tickets if t["invariant_id"] == "INV-08")
     assert inv08 == [("internal-route", "/internal/debug/config"),
                      ("role-fields", "/api/v1/bookings/{booking_id}")]
