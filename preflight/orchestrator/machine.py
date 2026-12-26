@@ -17,7 +17,7 @@ from preflight.discovery.invariant_schema import CheckPlan, base_id
 from preflight.discovery.invariants import Proposal, propose_invariants, validate_candidate
 from preflight.discovery.rulebook import Rulebook
 from preflight.discovery.rules import propose_from_graph
-from preflight.execution.client import APPROVAL_POLL_S, ApiClient, DeployPending, Inconclusive
+from preflight.execution.client import APPROVAL_POLL_S, ApiClient, Blocked, DeployPending, Inconclusive
 from preflight.execution.flow import Flow
 from preflight.execution.oracle import CheckContext
 from preflight.execution.personas import PersonaPool
@@ -170,6 +170,13 @@ class Orchestrator:
                     if not self._await_release(str(exc)):
                         return "paused"
                     snap = None  # resume: look at what is deployed now and redo that deploy's cycle
+                except Blocked:
+                    raise  # refused by policy, not an outage: retrying cannot help
+                except Inconclusive as exc:
+                    if not self._await_target(str(exc)):
+                        self._to("STOPPED", f"{self._stop_reason}; {self._ticket_summary()}")
+                        return "stopped"
+                    snap = None
         except TimeoutError as exc:
             self._to("STOPPED", f"stopped: {exc}; {self._ticket_summary()}")
             return "timeout"
@@ -214,6 +221,30 @@ class Orchestrator:
         self.gw.audit.append("agent_action", action="resume_after_safety_pause", reason=reason)
         self._to("DETECTING", "kill switch released; resuming with the deploy that is live now")
         return True
+
+    def _await_target(self, reason: str) -> bool:
+        """The target stopped answering (often a restart in the middle of a deploy): keep asking for its
+        version, slower each time up to 5 s, and redo the interrupted deploy's cycle once it answers. False
+        when the run is stopped meanwhile; TimeoutError after ``monitor_timeout_s`` when that is set."""
+        self._to("DETECTING", f"the target is not answering ({reason[:200]}); waiting for it to come back")
+        limit, wait = self.cfg.monitor_timeout_s, self.cfg.poll_s
+        deadline = time.monotonic() + limit if limit else None
+        while not self._stop.wait(wait):
+            try:
+                self.gw.killswitch.check()
+                version = watcher.version(self.client)
+            except KillSwitchEngaged:
+                return True  # the main loop meets the stop on its next poll and waits for the release there
+            except Blocked:
+                raise
+            except Inconclusive:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise TimeoutError(f"the target did not answer for {limit:.0f} s") from None
+                wait = min(wait * 2, 5.0)
+                continue
+            self._to("DETECTING", f"the target answers again ({version}); carrying on")
+            return True
+        return False
 
     def _context(self) -> CheckContext:
         assert self.recon is not None

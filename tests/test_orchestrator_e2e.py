@@ -11,8 +11,10 @@ import pytest
 
 from preflight.discovery.invariant_schema import base_id
 from preflight.discovery.rulebook import Rulebook
+from preflight.execution.client import Blocked, Inconclusive
 from preflight.execution.oracle import Account
-from preflight.llm import RecordedLLM, RulesOnly
+from preflight.llm import LLMError, RecordedLLM, RulesOnly
+from preflight.orchestrator import watcher
 from preflight.orchestrator.config import Config
 from preflight.orchestrator.machine import Orchestrator
 from preflight.safety.approval import ApprovalQueue
@@ -436,6 +438,91 @@ def test_the_whole_loop_works_with_no_model_at_all(rig):
     assert {i["source"] for i in orch.rs.data["invariants"]} == {"rules"}
     said = [a for a in _audit(orch, "agent_action") if a["action"] == "propose_invariants"]
     assert [(a["mode"], a["prompt_version"], a["accepted"]) for a in said] == [("rules", "none", [])] * 2
+
+
+def test_a_model_that_fails_and_a_target_that_restarts_do_not_end_the_run(rig, monkeypatch):
+    """On the second deploy the model is down, and the target does not answer for a moment while it is being
+    replaced. The run waits, keeps the earlier decisions without asking again, and closes the tickets."""
+    orch, deploy, human, _ = rig
+
+    class Flaky(RecordedLLM):
+        calls = 0
+
+        def complete_json(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls > 1:
+                raise LLMError("HTTP 529")
+            return super().complete_json(*args, **kwargs)
+
+    orch.llm = Flaky(orch.cfg.recordings_dir)
+    deploy("v1.0.0", "vulnerable", True)
+    threading.Thread(target=human, daemon=True).start()
+    down, real = threading.Event(), watcher.version
+
+    def version(client):
+        if down.is_set():
+            raise Inconclusive("connection refused")
+        return real(client)
+
+    monkeypatch.setattr(watcher, "version", version)
+
+    def replace():
+        while orch.state != "MONITORING":
+            time.sleep(0.05)
+        down.set()
+        while "not answering" not in orch.rs.data["events"][-1]["msg"]:
+            time.sleep(0.02)
+        deploy("v1.1.0", "fixed", False)
+        down.clear()
+
+    threading.Thread(target=replace, daemon=True).start()
+    stop_after(orch, 2)
+    assert orch.run() == "stopped"
+    msgs = [e["msg"] for e in orch.rs.data["events"]]
+    assert any("answers again (v1.1.0)" in m for m in msgs)
+    assert any("could not be used (HTTP 529)" in m and "8 proposals from earlier" in m for m in msgs)
+    assert sorted(t["invariant_id"] for t in orch.tickets.all()) == FIRST_TICKETS
+    assert all(t["status"] == "Resolved" for t in orch.tickets.all())
+    book = _audit(orch, "rulebook")
+    assert book[1]["new"] == 0 and book[1]["carried"] == book[0]["new"]  # nobody was asked again
+    assert orch.rs.data["llm"]["mode"] == "rules" and orch.rs.data["llm"]["error"] == "HTTP 529"
+
+
+def test_waiting_for_the_target_ends_with_the_time_limit_and_never_hides_a_policy_refusal(rig, monkeypatch):
+    orch, _, _, _ = rig
+    orch.cfg.monitor_timeout_s, orch.cfg.poll_s = 0.3, 0.05
+
+    def refuse(exc):
+        def version(client):
+            raise exc
+        return version
+
+    monkeypatch.setattr(watcher, "version", refuse(Inconclusive("connection refused")))
+    assert orch.run() == "timeout" and "did not answer for" in orch.rs.data["events"][-1]["msg"]
+    monkeypatch.setattr(watcher, "version", refuse(Blocked("out of scope")))
+    with pytest.raises(Blocked):
+        orch.run()
+
+
+def test_the_kill_switch_still_stops_a_run_that_waits_for_the_target(rig, monkeypatch):
+    orch, _, _, _ = rig
+    orch.cfg.monitor_timeout_s = 0
+
+    def version(client):
+        orch.gw.killswitch.check()
+        raise Inconclusive("connection refused")
+
+    def press():
+        while "not answering" not in (orch.rs.data["events"] or [{"msg": ""}])[-1]["msg"]:
+            time.sleep(0.02)
+        orch.gw.killswitch.engage("test: stop", by="alice")
+        while orch.state != "PAUSED_SAFETY":
+            time.sleep(0.02)
+        orch.stop("test: done")
+
+    monkeypatch.setattr(watcher, "version", version)
+    threading.Thread(target=press, daemon=True).start()
+    assert orch.run() == "paused" and orch.state == "PAUSED_SAFETY"
 
 
 def _audit(orch, event):
