@@ -16,6 +16,7 @@ from .base import LLMError
 
 class RecordedLLM:
     name = "recorded-replay"
+    mode = "replay"
 
     def __init__(self, directory: Path | str):
         self._dir = Path(directory)

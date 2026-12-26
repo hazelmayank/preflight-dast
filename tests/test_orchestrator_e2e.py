@@ -9,9 +9,10 @@ from pathlib import Path
 import httpx
 import pytest
 
+from preflight.discovery.invariant_schema import base_id
 from preflight.discovery.rulebook import Rulebook
 from preflight.execution.oracle import Account
-from preflight.llm import RecordedLLM
+from preflight.llm import RecordedLLM, RulesOnly
 from preflight.orchestrator.config import Config
 from preflight.orchestrator.machine import Orchestrator
 from preflight.safety.approval import ApprovalQueue
@@ -202,8 +203,10 @@ def test_full_loop_deploy_to_auto_close(rig):
                if '"agent_action"' in x]
     assert {a["data"]["action"] for a in actions} == {"propose_invariants", "propose_from_rules",
                                                       "plan_checks"}
-    llm_actions = [a for a in actions if a["data"]["action"] != "propose_from_rules"]
-    assert all(a["data"]["prompt_version"] for a in llm_actions)  # explainability: version logged
+    llm_actions = [a for a in actions if a["data"]["action"] == "propose_invariants"]
+    assert all(a["data"]["prompt_version"] and a["data"]["mode"] == "replay" for a in llm_actions)
+    # planning is code: a copy of what was confirmed, so no model or prompt is behind a plan
+    assert all(a["data"]["planner"] == "code" for a in actions if a["data"]["action"] == "plan_checks")
     rules = next(a for a in actions if a["data"]["action"] == "propose_from_rules")
     assert INV02_INVOICES in rules["data"]["accepted"]  # the rule-based instances are on the chain too
 
@@ -407,6 +410,32 @@ def _reproduce(orch, ticket):
     assert subprocess.run([bash, "-n", str(script)]).returncode == 0
     res = subprocess.run([bash, str(script)], env=env, capture_output=True, text=True, timeout=60)
     assert res.returncode == 0 and "reproduced" in res.stdout, res.stdout + res.stderr
+
+
+# -- the model is optional ------------------------------------------------------------------------
+def test_the_whole_loop_works_with_no_model_at_all(rig):
+    """provider: none. The team's rules alone find every issue the replayed proposals find, on the same
+    endpoints, and nothing on screen or in the audit log calls it AI."""
+    orch, deploy, human, _ = rig
+    orch.llm = RulesOnly()
+    deploy("v1.0.0", "vulnerable", True)
+    threading.Thread(target=human, daemon=True).start()
+
+    def fix():
+        while orch.state != "MONITORING":
+            time.sleep(0.05)
+        deploy("v1.1.0", "fixed", False)
+
+    threading.Thread(target=fix, daemon=True).start()
+    stop_after(orch, 2)
+    assert orch.run() == "stopped"
+    tickets = orch.tickets.all()
+    assert sorted(base_id(t["invariant_id"]) for t in tickets) == sorted(base_id(i) for i in FIRST_TICKETS)
+    assert all(t["status"] == "Resolved" for t in tickets) and orch.sweeps == {"v1.1.0": []}
+    assert orch.rs.data["llm"]["mode"] == "rules" and orch.rs.data["llm"]["model"] == "none"
+    assert {i["source"] for i in orch.rs.data["invariants"]} == {"rules"}
+    said = [a for a in _audit(orch, "agent_action") if a["action"] == "propose_invariants"]
+    assert [(a["mode"], a["prompt_version"], a["accepted"]) for a in said] == [("rules", "none", [])] * 2
 
 
 def _audit(orch, event):

@@ -111,6 +111,10 @@ def test_rules_do_not_propose_checks_that_can_never_reach_a_verdict(evidence, gr
     out = propose_from_graph(graph, evidence.amap.to_dict(), [])
     got = {c.id for c in out.accepted}
     assert not [i for i in got if i.startswith("INV-08@")]
+    # with the team's parameters: section, only the read named there as a clean control gets the check
+    named = propose_from_graph(graph, evidence.amap.to_dict(), [], load_policy().parameters)
+    assert [c.id for c in named.accepted if c.id.startswith("INV-08@")] == [
+        "INV-08@GET /api/v1/invoices/{invoice_id}"]
     skipped = {(s["invariant"], s["endpoint"]): s["reason"] for s in out.skipped}
     assert "related_endpoints" in skipped[("INV-08", "/api/v1/customers/{customer_id}")]
     assert [i for i in got if i.startswith("INV-04@")] == [f"INV-04@{LIFECYCLE[3]}"]

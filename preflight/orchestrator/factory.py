@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from preflight.llm import LLMClient, LLMError, RecordedLLM, load_llm_config
+from preflight.llm import LLMClient, LLMError, RecordedLLM, RulesOnly, load_llm_config
 from preflight.recon.har_parser import HarError, load_steps
 from preflight.safety.gateway import Gateway
 
@@ -17,6 +17,8 @@ def make_llm(cfg: Config, gateway: Gateway) -> LLMClient:
     conf = load_llm_config()
     if conf["provider"] == "recorded":
         return RecordedLLM(cfg.recordings_dir)
+    if conf["provider"] == "none":
+        return RulesOnly()
     if conf["provider"] == "anthropic":
         from preflight.llm.anthropic import AnthropicLLM
 

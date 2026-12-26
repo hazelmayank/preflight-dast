@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Protocol
 
 import yaml
 
 LLM_CONFIG = Path(__file__).with_name("llm.yaml")
+PROVIDER_ENV = "PREFLIGHT_LLM_PROVIDER"  # chooses the provider for one run without editing llm.yaml
 
 
 class LLMError(RuntimeError):
@@ -16,6 +18,7 @@ class LLMError(RuntimeError):
 
 class LLMClient(Protocol):
     name: str
+    mode: str  # "live", "replay" or "rules": where proposals really come from, shown wherever they are
 
     def complete_json(self, task: str, system: str, payload: dict[str, Any], tier: str = "small",
                       ) -> dict[str, Any]:
@@ -24,4 +27,5 @@ class LLMClient(Protocol):
 
 
 def load_llm_config(path: Path | str = LLM_CONFIG) -> dict[str, Any]:
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    conf = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return {**conf, "provider": os.environ.get(PROVIDER_ENV) or conf["provider"]}

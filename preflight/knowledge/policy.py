@@ -13,7 +13,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from preflight.discovery.invariant_schema import CATALOGUE
+from preflight.discovery.invariant_schema import ALLOWED_PARAMS, CATALOGUE
 from preflight.safety.files import read_file
 
 POLICY_PATH = Path(__file__).with_name("knowledge.yaml")
@@ -129,10 +129,36 @@ class Selector(_Strict):
         return self
 
 
+class ParamRule(_Strict):
+    """Check parameters the team wrote down for the endpoints whose path matches (never inferred)."""
+
+    path: str
+    allowed_roles: tuple[str, ...] = ()
+    tenant_param: str | None = None
+    related_paths: tuple[str, ...] = ()  # regexes, resolved against the inferred map
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        return _regex(v)
+
+    @field_validator("related_paths")
+    @classmethod
+    def _related(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(_regex(x) for x in v)
+
+    @model_validator(mode="after")
+    def _says_something(self) -> ParamRule:
+        if not (self.allowed_roles or self.related_paths):
+            raise ValueError("a parameter rule must name allowed_roles or related_paths")
+        return self
+
+
 class KnowledgePolicy(_Strict):
     discovery: Discovery
     workflows: dict[str, Workflow]
     applicability: dict[str, tuple[Selector, ...]]
+    parameters: dict[str, tuple[ParamRule, ...]] = {}
 
     @model_validator(mode="after")
     def _references(self) -> KnowledgePolicy:
@@ -146,6 +172,16 @@ class KnowledgePolicy(_Strict):
             for sel in selectors:
                 if unknown := set(sel.steps) - steps:
                     raise ValueError(f"{inv} names unknown workflow steps {sorted(unknown)}")
+        for inv, rules in self.parameters.items():
+            if inv not in CATALOGUE:
+                raise ValueError(f"{inv} is not in the invariant catalogue")
+            allowed = ALLOWED_PARAMS[CATALOGUE[inv][0]]
+            for r in rules:
+                named = {"allowed_roles"} if r.allowed_roles else set()
+                named |= {"tenant_param"} if r.tenant_param else set()
+                named |= {"related_endpoints"} if r.related_paths else set()
+                if extra := named - allowed:
+                    raise ValueError(f"{inv} takes no parameter {sorted(extra)}")
         return self
 
 

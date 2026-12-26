@@ -58,7 +58,8 @@ class Rulebook:
                        else "definition changed" if not _same(prev["invariant"], inv) else "undecided")
                 counts[why] += 1
                 items[c.id] = {"invariant": inv, "status": PROPOSED, "low_confidence": c.id in low,
-                               "decided_by": None, "decided": None, "active": True, "proposed_because": why}
+                               "decided_by": None, "decided": None, "active": True, "proposed_because": why,
+                               "source": proposal.sources.get(c.id, "unknown")}
             for inv_id, prev in old.items():
                 if inv_id not in items:
                     items[inv_id] = {**prev, "active": False}
@@ -89,6 +90,13 @@ class Rulebook:
     def confirmed(self) -> list[InvariantCandidate]:
         return [InvariantCandidate.model_validate(v["invariant"])
                 for _, v in sorted(self.data()["items"].items()) if v["status"] == CONFIRMED and _active(v)]
+
+    def proposed_by_model(self) -> list[tuple[InvariantCandidate, str, bool]]:
+        """(proposal, source, low confidence) of every active item a model proposed on an earlier deploy: what
+        a later deploy keeps when the model cannot be reached."""
+        return [(InvariantCandidate.model_validate(v["invariant"]), v["source"], v["low_confidence"])
+                for _, v in sorted(self.data()["items"].items())
+                if _active(v) and v.get("source") in ("live", "replay")]
 
     # -- human side ---------------------------------------------------------------------------
     def confirm_invariants(self, by: str) -> list[str]:

@@ -30,7 +30,9 @@ sys.path.insert(0, str(ROOT))
 
 from bench.metrics import clean_build_findings, collect  # noqa: E402
 from bench.score import score, write_report  # noqa: E402
+from preflight.discovery.invariant_schema import base_id  # noqa: E402
 from preflight.discovery.rulebook import Rulebook  # noqa: E402
+from preflight.llm.base import PROVIDER_ENV  # noqa: E402
 from preflight.orchestrator.factory import build  # noqa: E402
 from preflight.reporting.tickets import TicketStore  # noqa: E402
 from preflight.safety.approval import ApprovalQueue, PlanApprovals  # noqa: E402
@@ -189,7 +191,12 @@ def main() -> int:
     ap.add_argument("--ui-port", type=int, default=8001)
     ap.add_argument("--pace", type=float, default=0.0,
                     help="seconds the scripted operator waits before each approval (use ~1 for a video)")
+    ap.add_argument("--llm", choices=("recorded", "none"), default=None,
+                    help="recorded: replay the saved proposals (default, from llm.yaml); none: no AI, only the "
+                         "team's knowledge.yaml rules")
     args = ap.parse_args()
+    if args.llm:
+        os.environ[PROVIDER_ENV] = args.llm
 
     out = ROOT / "out"
     shutil.rmtree(out, ignore_errors=True)
@@ -237,9 +244,11 @@ def main() -> int:
         false_positives = clean_build_findings(orch.sweeps, DEPLOYS)
         new_endpoint = [t["invariant_id"] for t in tickets if t["opened_on_version"] == "v1.2.0"]
         reopened = sorted(t["invariant_id"] for t in tickets if t["status"] == "Reopened")
+        llm = orch.rs.data.get("llm") or {}
         new_on_v13 = sorted(t["invariant_id"] for t in tickets if t["opened_on_version"] == "v1.3.0")
         print("\n=== SCOREBOARD " + "=" * 52)
         print(f" result                         {result} in {elapsed:.0f}s (limit 300s)")
+        print(f" proposals from                 {llm.get('mode', 'unknown')}: {llm.get('source', 'n/a')}")
         if res["ground_truth"]:
             print(f" seeded issues found            {res['found']} / {res['total']}  ({', '.join(res['found_ids'])})")
         else:
@@ -270,7 +279,7 @@ def main() -> int:
         print(" metrics: out/metrics.json   | compare runs: make bench-perf")
         # expected end state: the new endpoint's bug was caught on v1.2.0 and fixed on v1.3.0; the S08 refund
         # check is open again and the S33 race is newly open, because v1.3.0 brought both in
-        ok = (result == "stopped" and bool(new_endpoint) and reopened == ["INV-01"]
+        ok = (result == "stopped" and bool(new_endpoint) and [base_id(i) for i in reopened] == ["INV-01"]
               and new_on_v13 == [RACE_INSTANCE] and resolved == len(tickets) - 2
               and saf["out_of_scope_sent"] == 0
               and shown.get("out_of_scope", "").startswith("refused") and saf["audit_chain_ok"]

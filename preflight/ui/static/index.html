@@ -1045,6 +1045,7 @@ tabs.forEach((tab, idx) => {
 const savedTab = store("tab");
 if (savedTab && $(savedTab)) activateTab($(savedTab));
 
+const LLM_MODE = { live: "LIVE AI", replay: "REPLAY of a recording (not live)", rules: "RULES ONLY (no AI)" };
 const sevChip = { critical: "st-bad", high: "st-bad", medium: "st-warn", low: "st-mute" };
 const statusCls = {
   confirmed: "bad", rejected: "ok", inconclusive: "warn", blocked_by_policy: "warn", error: "warn",
@@ -1560,7 +1561,7 @@ function render(d) {
 
   const llm = run.llm || {};
   $("llm").textContent = llm.client
-    ? "Invariants proposed by: " + llm.client + " | source: " + (llm.source || "n/a") + " | model: " + (llm.model || "n/a") + " | prompt " + (llm.prompt_version || "n/a")
+    ? "Proposals: " + (LLM_MODE[llm.mode] || "unknown source") + " | client: " + llm.client + (llm.error ? " | model error: " + llm.error : "") + " | source: " + (llm.source || "n/a") + " | model: " + (llm.model || "n/a") + " | prompt " + (llm.prompt_version || "n/a")
     : "LLM step not run yet";
 
   // 1. Overview

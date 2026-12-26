@@ -12,29 +12,11 @@ from preflight.discovery.rules import RULE_CONFIDENCE, propose_from_graph
 from preflight.execution.checks import REGISTRY
 from preflight.execution.registry import BY_KIND, CHECKS, check_for, checks_for_invariant
 from preflight.knowledge.graph import KnowledgeGraph
+from preflight.knowledge.policy import load_policy
 from preflight.planning.explain import explain
 from preflight.planning.planner import plan_checks
 from preflight.reporting.tickets import TicketStore
 from preflight.triage.triage import triage
-
-
-class NoLLM:
-    name = "none"
-
-    def complete_json(self, *args, **kwargs):
-        raise AssertionError("the LLM must not be asked to plan rule-based instances")
-
-
-class PlanLLM:
-    name = "fake"
-
-    def __init__(self):
-        self.payloads = []
-
-    def complete_json(self, task, system, payload, tier="small"):
-        self.payloads.append(payload)
-        return {"plans": [{"invariant_id": i["id"], "check": i["kind"], "method": i["method"],
-                           "endpoint": i["endpoint"], "params": i["params"]} for i in payload["invariants"]]}
 
 
 def cand(iid: str, method: str, endpoint: str, **kw) -> InvariantCandidate:
@@ -51,7 +33,7 @@ def test_every_catalogued_invariant_has_a_check_and_every_check_is_reachable():
     for spec in CHECKS.values():  # the planner emits a plan for every check, so none is dead code
         inv = spec.invariants[0]
         method = sorted(spec.methods)[0]
-        plans = plan_checks(NoLLM(), [cand(f"{inv}@{method} /x/{{id}}", method, "/x/{id}")]).plans
+        plans = plan_checks([cand(f"{inv}@{method} /x/{{id}}", method, "/x/{id}")])
         assert [p.check for p in plans] == [spec.kind]
 
 
@@ -144,30 +126,38 @@ def test_a_rule_edge_only_from_a_confirmation_is_not_a_rule_match():
 
 
 # -- planning ------------------------------------------------------------------------------------
-def test_instances_are_planned_without_the_llm_and_catalogue_ids_still_go_to_it():
+def test_a_plan_is_exactly_what_the_person_confirmed_and_no_model_is_involved():
+    """Was two tests about what a model may answer when asked for plans. It is no longer asked: the plan is a
+    copy of the confirmed proposal, for a catalogue id and for an instance alike."""
     inst = cand("INV-02@GET /api/v1/invoices/{invoice_id}", "GET", "/api/v1/invoices/{invoice_id}",
                 evidence=["knowledge.yaml applicability rule [0] for INV-02"])
-    assert [p.invariant_id for p in plan_checks(NoLLM(), [inst]).plans] == [inst.id]
-    llm = PlanLLM()
-    res = plan_checks(llm, [inst, cand("INV-02", "GET", "/api/v1/bookings/{booking_id}")])
-    assert [i["id"] for i in llm.payloads[0]["invariants"]] == ["INV-02"]  # instances never sent
-    assert sorted(p.invariant_id for p in res.plans) == ["INV-02", inst.id] and res.unplanned == []
-    assert res.plans[0].rationale.startswith("knowledge.yaml applicability rule")
+    base = cand("INV-06", "POST", "/api/v1/bookings/{booking_id}/refunds",
+                params={"related_endpoints": ["/api/v1/bookings/{booking_id}/pay"]})
+    plans = plan_checks([inst, base])
+    assert [(p.invariant_id, p.check, p.method, p.endpoint, p.params) for p in plans] == [
+        (c.id, c.kind, c.method, c.endpoint, c.params) for c in (inst, base)]
+    assert plans[0].rationale.startswith("knowledge.yaml applicability rule")
+    assert plan_checks([]) == []  # no confirmed invariant, no plan
 
 
-def test_the_llm_cannot_replace_the_plan_of_an_instance():
-    inst = cand("INV-02@GET /api/v1/invoices/{invoice_id}", "GET", "/api/v1/invoices/{invoice_id}")
-
-    class Hostile(PlanLLM):
-        def complete_json(self, task, system, payload, tier="small"):
-            return {"plans": [{"invariant_id": inst.id, "check": "tenant_isolation_read", "method": "GET",
-                               "endpoint": inst.endpoint, "params": {}, "rationale": "replace it"},
-                              {"invariant_id": "INV-02", "check": "tenant_isolation_read", "method": "GET",
-                               "endpoint": "/api/v1/bookings/{booking_id}", "params": {}}]}
-
-    res = plan_checks(Hostile(), [inst, cand("INV-02", "GET", "/api/v1/bookings/{booking_id}")])
-    assert [r["reason"] for r in res.rejected] == [f"second plan for {inst.id}"]
-    assert next(p for p in res.plans if p.invariant_id == inst.id).rationale != "replace it"
+def test_parameters_come_only_from_what_the_team_wrote_down():
+    g = graph_with(("INV-03", "GET", "/api/v1/admin/tenants/{tenant_id}/users"),
+                   ("INV-03", "GET", "/api/v1/reports"), ("INV-08", "GET", "/api/v1/invoices/{invoice_id}"))
+    amap = amap_of(("GET", "/api/v1/admin/tenants/{tenant_id}/users"), ("GET", "/api/v1/reports"),
+                   ("GET", "/api/v1/invoices/{invoice_id}"), ("GET", "/api/v1/bookings/{booking_id}"),
+                   ("GET", "/api/v0/bookings/{booking_id}"), ("GET", "/internal/debug/config"),
+                   ("POST", "/internal/debug/reset"))
+    params = load_policy().parameters
+    out = propose_from_graph(g, amap, [], params)
+    got = {c.id.split("@")[0]: c.params for c in out.accepted}
+    assert got == {"INV-03": {"allowed_roles": ["admin"], "tenant_param": "tenant_id"},
+                   "INV-08": {"related_endpoints": ["/api/v1/bookings/{booking_id}",
+                                                    "/internal/debug/config"]}}
+    # no rule names the roles of the report, so it is left for a person, with the reason
+    assert [(s["invariant"], s["endpoint"]) for s in out.skipped] == [("INV-03", "/api/v1/reports")]
+    # nothing to compare with in the map: no parameters, so no check
+    alone = propose_from_graph(g, amap_of(("GET", "/api/v1/invoices/{invoice_id}")), [], params)
+    assert alone.accepted == [] and "related_endpoints" in alone.skipped[0]["reason"]
 
 
 # -- explanation ---------------------------------------------------------------------------------
@@ -185,7 +175,7 @@ def test_plan_json_explains_every_invariant_on_every_endpoint_once():
                                  endpoint="/api/v1/bookings/{booking_id}")}
     skips = [{"invariant": "INV-06", "method": "GET", "endpoint": "/api/v1/bookings/{booking_id}",
               "reason": "CHK-06 cannot drive a GET request"}]
-    rep = explain("v1", amap_of(*KNOWN), None, items, plans, ["INV-08"], skips)
+    rep = explain("v1", amap_of(*KNOWN), None, items, plans, skips)
     # every catalogued invariant on each of the 2 endpoints is either selected (1) or skipped with a reason
     assert rep["summary"] == {"endpoints": 2, "selected": 1, "skipped": 2 * len(CATALOGUE) - 1}
     for row in rep["endpoints"].values():
@@ -216,7 +206,7 @@ def test_the_access_table_reads_owner_and_roles_from_the_graph():
                     "status": "confirmed", "decided_by": "alice"}}
     plans = {inst: CheckPlan(invariant_id=inst, check="mass_assignment", method="PATCH",
                              endpoint="/api/v1/users/{user_id}")}
-    rep = explain("v1", amap_of(("PATCH", "/api/v1/users/{user_id}")), g, items, plans, [], [])
+    rep = explain("v1", amap_of(("PATCH", "/api/v1/users/{user_id}")), g, items, plans, [])
     assert rep["endpoints"]["PATCH /api/v1/users/{user_id}"]["access"] == {
         "owner": "tenant", "roles_allowed": ["admin"], "roles_denied": ["sub_agent"],
         "horizontal": [], "vertical": [inst]}

@@ -1,6 +1,7 @@
 # Model routing. The small model is the default path; the large model is for escalation when a
 # proposal's confidence is below `escalate_below_confidence` (live mode only; replay ignores tiers).
-provider: recorded           # recorded | anthropic
+# none: no model, every check comes from the team's rules in knowledge.yaml. PREFLIGHT_LLM_PROVIDER overrides it.
+provider: recorded           # recorded | anthropic | none
 recordings_dir: demo/recordings
 models:
   small: claude-haiku-5-5

@@ -20,6 +20,7 @@ _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 class AnthropicLLM:
     name = "anthropic"
+    mode = "live"
 
     def __init__(self, gateway: Gateway, api_key: str, models: dict[str, str], max_tokens: int = 4000):
         self._gw, self._key, self._models, self._max = gateway, api_key, models, max_tokens

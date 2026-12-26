@@ -12,7 +12,6 @@ from preflight.inventory.openapi_emitter import emit_openapi
 from preflight.knowledge.builder import Evidence, build_graph
 from preflight.knowledge.policy import load_policy
 from preflight.llm import RecordedLLM
-from preflight.planning.planner import plan_checks
 from preflight.recon.api_map import ApiMap, placeholder
 from preflight.recon.har_parser import Step, add_to_map, load_steps
 from preflight.recon.logs import read_logs
@@ -130,9 +129,8 @@ class SpyLLM(RecordedLLM):
 def test_no_llm_payload_holds_a_secret(recon):
     amap, _, _, secrets = recon
     llm = SpyLLM()
-    proposal = propose_invariants(llm, amap.to_dict(), 0.7)
-    plan_checks(llm, proposal.accepted)
-    assert len(llm.payloads) == 2 and '"api_map"' in llm.payloads[0]
-    assert [_leaks(p, secrets) for p in llm.payloads] == [[], []]
+    propose_invariants(llm, amap.to_dict(), 0.7)  # the only model call of a deploy
+    assert len(llm.payloads) == 1 and '"api_map"' in llm.payloads[0]
+    assert _leaks(llm.payloads[0], secrets) == []
     assert "agent@acme.test" not in llm.payloads[0]  # personal data is not sent either
     assert {j["session"] for j in amap.to_dict()["journeys"]} >= {"session-1", "session-2"}

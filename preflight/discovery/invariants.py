@@ -28,6 +28,7 @@ class Proposal:
     prompt_version: str = INVARIANTS_PROMPT_VERSION
     llm: str = ""
     low_confidence_ids: list[str] = field(default_factory=list)
+    sources: dict[str, str] = field(default_factory=dict)  # id -> "live", "replay" or "rules"
 
 
 def _map_index(amap: dict[str, Any]) -> set[tuple[str, str]]:
@@ -75,6 +76,7 @@ def propose_invariants(llm: LLMClient, amap: dict[str, Any],
             continue
         seen.add(cand.id)
         out.accepted.append(cand)
+        out.sources[cand.id] = getattr(llm, "mode", "unknown")
         if cand.confidence < low_confidence_below:
             out.low_confidence_ids.append(cand.id)
     return out

@@ -73,7 +73,7 @@ flowchart LR
     R --> P["Invariant proposer<br/>LLM: which invariant, which endpoint"]
     P --> V1{{"schema validation<br/>+ catalogue check"}}
     V1 --> H{{"Human confirms<br/>(low confidence queued)"}}
-    H --> PL["Planner<br/>LLM: one plan per invariant"]
+    H --> PL["Planner<br/>code: one plan per confirmed invariant"]
     PL --> G
     subgraph G["Safety gateway: single egress"]
         direction TB
@@ -91,8 +91,8 @@ flowchart LR
     classDef llm fill:#fff4d6,stroke:#c98a00,stroke-dasharray: 5 3;
     classDef det fill:#e6f0ff,stroke:#2d5fa8;
     classDef gate fill:#e7f7ea,stroke:#1f7a3a,stroke-width:2px;
-    class P,PL llm;
-    class T,O,R,I,KG,V1,H,X,VF,TR,RP,RT det;
+    class P llm;
+    class T,O,R,I,KG,V1,H,PL,X,VF,TR,RP,RT det;
     class G gate;
 ```
 
@@ -251,6 +251,9 @@ Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMAR
 - **The LLM step is a replay of hand-authored fixtures** in `demo/recordings/`, labelled as such in the
   UI, the audit log and the benchmarks. Model quality is unmeasured. A live Anthropic provider exists
   but is untested against the real API and is closed by default.
+- **No model is needed.** `python -m demo.run_demo --llm none` runs the same loop on the team's
+  `knowledge.yaml` rules alone. If a model fails in the middle of a run, the run goes on with those rules and
+  the earlier decisions, and the UI says so.
 - **Known gaps in coverage.** NoSQL, command and header injection and CSRF have no check. Reset token
   expiry (`S26`) has a check but is not proven in one run. INV-04 and INV-07 are clean on the vulnerable
   build because the target already enforces those rules.

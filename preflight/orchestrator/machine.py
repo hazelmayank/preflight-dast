@@ -14,7 +14,7 @@ import time
 from typing import Any
 
 from preflight.discovery.invariant_schema import CheckPlan, base_id
-from preflight.discovery.invariants import propose_invariants
+from preflight.discovery.invariants import Proposal, propose_invariants, validate_candidate
 from preflight.discovery.rulebook import Rulebook
 from preflight.discovery.rules import propose_from_graph
 from preflight.execution.client import APPROVAL_POLL_S, ApiClient, DeployPending, Inconclusive
@@ -25,7 +25,7 @@ from preflight.execution.registry import check_for
 from preflight.execution.verifier import verify
 from preflight.knowledge.graph import KnowledgeGraph
 from preflight.knowledge.inventory import InventoryError, load_inventory
-from preflight.llm import LLMClient, load_llm_config
+from preflight.llm import LLMClient, LLMError, load_llm_config
 from preflight.planning.explain import explain
 from preflight.planning.planner import plan_checks
 from preflight.recon.har_parser import load_steps
@@ -62,7 +62,6 @@ class Orchestrator:
         self.recon: Recon | None = None
         self.graph: KnowledgeGraph | None = None
         self.rule_skips: list[dict[str, str]] = []  # rule matches not turned into checks, and why
-        self.unplanned: list[str] = []
         self.ctx: CheckContext | None = None
         self.personas = PersonaPool(cfg.personas)  # one pool for the run: a set-aside persona stays aside
         self.snapshot: watcher.Snapshot | None = None
@@ -338,18 +337,30 @@ class Orchestrator:
 
     def _propose(self) -> None:
         assert self.recon is not None
-        self._to("PROPOSING", f"asking {self.llm.name} which catalogued invariants apply where")
-        threshold = load_llm_config()["escalate_below_confidence"]
-        amap = self.recon.amap.to_dict()
-        proposal = propose_invariants(self.llm, amap, threshold)
-        prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
-        self.gw.audit.append("agent_action", action="propose_invariants", llm=self.llm.name,
-                             prompt_version=proposal.prompt_version, provenance=prov,
+        mode = getattr(self.llm, "mode", "unknown")
+        self._to("PROPOSING", "no model configured: the team's knowledge.yaml rules say which checks apply"
+                 if mode == "rules" else f"asking {self.llm.name} which catalogued invariants apply where")
+        amap, error = self.recon.amap.to_dict(), ""
+        try:
+            threshold = load_llm_config()["escalate_below_confidence"]
+            proposal = propose_invariants(self.llm, amap, threshold)
+            prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
+        except LLMError as exc:  # the model is optional: the rules carry the run on, and say so
+            mode, error = "rules", str(exc)[:300]
+            proposal = self._keep_proposals(amap)
+            prov = {"source": "team-authored rules in knowledge.yaml (the model failed)", "model": "none"}
+            self._to("PROPOSING", f"the model could not be used ({error}); going on with the knowledge.yaml "
+                                  f"rules and {len(proposal.accepted)} proposals from earlier deploys")
+        version = "none" if mode == "rules" else proposal.prompt_version
+        self.gw.audit.append("agent_action", action="propose_invariants", llm=self.llm.name, mode=mode,
+                             prompt_version=version, provenance=prov, error=error,
                              accepted=[c.id for c in proposal.accepted],
                              rejected=len(proposal.rejected), low_confidence=proposal.low_confidence_ids)
-        rules = propose_from_graph(self.graph, amap, proposal.accepted) if self.graph else None
+        rules = (propose_from_graph(self.graph, amap, proposal.accepted, self.knowledge.policy.parameters)
+                 if self.graph else None)
         if rules is not None:
             proposal.accepted.extend(rules.accepted)
+            proposal.sources.update({c.id: "rules" for c in rules.accepted})
             self.rule_skips = rules.skipped
             self.gw.audit.append("agent_action", action="propose_from_rules",
                                  accepted=[c.id for c in rules.accepted], skipped=len(rules.skipped))
@@ -366,22 +377,35 @@ class Orchestrator:
         if carried["carried"]:
             self._to("PROPOSING", f"{carried['carried']} earlier decisions carry over; "
                                   f"{len(self.rulebook.awaiting_confirmation())} proposals need a person")
-        self.rs.set(llm={"client": self.llm.name, **prov}, invariants=self._invariant_rows())
+        self.rs.set(llm={"client": self.llm.name, "mode": mode, "error": error, **prov},
+                    invariants=self._invariant_rows())
+
+    def _keep_proposals(self, amap: dict[str, Any]) -> Proposal:
+        """What the model proposed on earlier deploys and still fits this deploy's map, so a person's
+        decisions on it stay valid when the model cannot be reached."""
+        known = {(e["method"], e["path"]) for e in amap["endpoints"]}
+        out = Proposal(llm=self.llm.name)
+        for cand, source, low in self.rulebook.proposed_by_model():
+            try:
+                out.accepted.append(validate_candidate(cand.model_dump(), known))
+            except ValueError:  # its endpoint is gone
+                continue
+            out.sources[cand.id] = source
+            if low:
+                out.low_confidence_ids.append(cand.id)
+        return out
 
     def _plan(self) -> None:
         confirmed = self.rulebook.confirmed()
         self._to("PLANNING", f"{len(confirmed)} confirmed invariants; one check plan each")
-        planned = plan_checks(self.llm, confirmed)
-        self.plans = {p.invariant_id: p for p in planned.plans}
-        self.gw.audit.append("agent_action", action="plan_checks", llm=self.llm.name,
-                             prompt_version=planned.prompt_version, plans=sorted(self.plans),
-                             rejected=len(planned.rejected), unplanned=planned.unplanned)
-        self.unplanned = planned.unplanned
+        self.plans = {p.invariant_id: p for p in plan_checks(confirmed)}
+        self.gw.audit.append("agent_action", action="plan_checks", planner="code", plans=sorted(self.plans))
         self._write_plan()
 
     def _invariant_rows(self) -> list[dict[str, Any]]:
         return [{**v["invariant"], "status": v["status"], "low_confidence": v["low_confidence"],
-                 "decided_by": v["decided_by"], "active": v.get("active", True)}
+                 "decided_by": v["decided_by"], "active": v.get("active", True),
+                 "source": v.get("source", "unknown")}
                 for v in self.rulebook.data()["items"].values()]
 
     def _update_knowledge(self, active: bool) -> None:
@@ -407,7 +431,7 @@ class Orchestrator:
         """out/plan.json: every check selected or skipped on every endpoint, and why."""
         assert self.recon is not None and self.snapshot is not None
         report = explain(self.snapshot.version, self.recon.amap.to_dict(), self.graph,
-                         self.rulebook.data()["items"], self.plans, self.unplanned, self.rule_skips)
+                         self.rulebook.data()["items"], self.plans, self.rule_skips)
         (self.cfg.out_dir / "plan.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
         self.rs.set(plan=report["summary"])
 

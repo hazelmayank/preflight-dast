@@ -60,6 +60,7 @@ applicability:
   INV-07:
     - {methods: [POST, PUT, PATCH, DELETE], path_param: true, path: '/bookings/'}
   INV-08:
+    - {methods: [GET], path: '/invoices/\{[a-z_]+\}$'}   # the clean control read, see parameters: below
     - methods: [GET]
       response_fields_any: [passport_no, dob, supplier_cost, internal_margin, password, secret, api_key,
                             jwt_secret, deploy_token, supplier_webhook_key]
@@ -121,3 +122,12 @@ applicability:
     - {methods: [GET], path: '/partner/'}
   INV-35:
     - {methods: [POST], path: '/(templates?/)?preview$'}
+
+# Parameters a check needs that traffic cannot show, written down by the team so nothing is guessed. A rule
+# applies where its path matches; related_paths are looked up in the inferred map. No match, no check.
+parameters:
+  INV-03:
+    - {path: '/admin/', allowed_roles: [admin], tenant_param: tenant_id}
+  INV-08:   # an invoice shows only permitted fields, so it is the control for these reads
+    - path: '/invoices/\{[a-z_]+\}$'
+      related_paths: ['^/api/v[1-9]\d*/bookings/\{[a-z_]+\}$', '^/internal/debug/']

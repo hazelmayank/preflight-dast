@@ -8,17 +8,20 @@ deploy it appears. Instances are proposals: a person still confirms them in the 
 A check whose parameters carry meaning the graph cannot supply (``needs_human`` in the registry, e.g.
 which prior step is required) is never instantiated here; the match is reported as skipped with that
 reason instead of guessing, because a wrong guess is a false positive. The one exception is a parameter
-the team wrote down: a workflow step's ``requires:`` in knowledge.yaml names the prior steps it needs.
+the team wrote down in knowledge.yaml: a workflow step's ``requires:`` names the prior steps it needs, and
+``parameters:`` names the allowed roles of an admin route or the reads to compare with a clean one.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from preflight.execution.registry import check_for
 from preflight.knowledge.graph import KnowledgeGraph
+from preflight.knowledge.policy import ParamRule
 
 from .invariant_schema import CATALOGUE, InvariantCandidate, base_id, instance_id
 from .invariants import validate_candidate
@@ -36,8 +39,9 @@ class RuleProposal:
     skipped: list[dict[str, str]] = field(default_factory=list)  # {invariant, method, endpoint, reason}
 
 
-def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any],
-                       taken: Iterable[InvariantCandidate]) -> RuleProposal:
+def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Iterable[InvariantCandidate],
+                       parameters: Mapping[str, tuple[ParamRule, ...]] | None = None) -> RuleProposal:
+    """``parameters`` is the ``parameters:`` section of knowledge.yaml."""
     known = {(e["method"], e["path"]) for e in amap["endpoints"]}
     covered = {(base_id(c.id), c.method, c.endpoint) for c in taken}
     out = RuleProposal()
@@ -56,7 +60,8 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any],
             if method not in spec.methods:
                 out.skipped.append({**where, "reason": f"{spec.id} cannot drive a {method} request"})
                 continue
-            params = supplied(graph, kind, dst, known)
+            params = supplied(graph, kind, dst, known) or written_down(
+                (parameters or {}).get(inv, ()), str(path), known)
             if missing := [p for p in spec.needs_human if p not in params]:
                 out.skipped.append({**where, "reason": (
                     f"{spec.id} needs {', '.join(missing)}, which the knowledge graph cannot "
@@ -64,7 +69,7 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any],
                 continue
             evidence = [f"knowledge.yaml applicability rule {attrs.get('selectors', [])} for {inv}"]
             if params:
-                evidence.append(f"parameters from knowledge.yaml workflow prerequisites: {params}")
+                evidence.append(f"parameters the team wrote down in knowledge.yaml: {params}")
             raw = {"id": instance_id(inv, method, path), "kind": kind, "statement": statement,
                    "method": method, "endpoint": path, "params": params, "confidence": RULE_CONFIDENCE,
                    "evidence": evidence}
@@ -90,3 +95,22 @@ def supplied(graph: KnowledgeGraph, kind: str, endpoint: str, known: set[tuple[s
                 if (node.get("method"), node.get("path")) in known and node.get("method") == "POST":
                     required.add(str(node["path"]))
     return {"related_endpoints": sorted(required)} if required else {}
+
+
+def written_down(rules: Iterable[ParamRule], path: str, known: set[tuple[str, str]]) -> dict[str, Any]:
+    """The parameters of the first ``parameters:`` rule whose path matches. ``related_paths`` become the
+    mapped reads that match them; a rule that finds none supplies nothing, so the check is skipped."""
+    for rule in rules:
+        if not re.search(rule.path, path):
+            continue
+        out: dict[str, Any] = {}
+        if rule.allowed_roles:
+            out["allowed_roles"] = list(rule.allowed_roles)
+        if rule.tenant_param and f"{{{rule.tenant_param}}}" in path:
+            out["tenant_param"] = rule.tenant_param
+        related = sorted(p for m, p in known if m == "GET" and p != path
+                         and any(re.search(r, p) for r in rule.related_paths))
+        if related:
+            out["related_endpoints"] = related
+        return out
+    return {}

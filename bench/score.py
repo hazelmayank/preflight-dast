@@ -279,10 +279,9 @@ listed here rather than silently skipped:
 - **Not blind.** The seeded issue list and the target were written by the same team that built the
   agent, so recall here is a regression score, not a generalisation claim. The planned blind
   benchmarks (OWASP crAPI, VAmPI, a teammate-seeded app) have **not been run**.
-- **The LLM step is a replay.** Invariants and plans come from `demo/recordings/` which are
-  *{r['llm'].get('source', 'unknown')}*. Until a live model produces the recording, the demo shows the
-  pipeline around the model (validation, human confirmation, deterministic verification), not
-  model quality.
+- **Where the proposals came from:** {r['llm'].get('mode', 'unknown')}, *{r['llm'].get('source', 'unknown')}*.
+  Check plans are built by code from what a person confirmed. A replay or a rules-only run shows the
+  pipeline around the model (validation, human confirmation, deterministic verification), not model quality.
 - Severity amounts in tickets are assumptions for the synthetic app, not TBO figures.
 - Reserved actions (pay, cancel, refund) need a human approval each; `make demo` uses a scripted
   operator named `demo-operator` for that, shown on screen.
