@@ -114,7 +114,9 @@ Each deploy builds a fresh graph and merges it into the stored one:
   parameters did not change, and is marked `active_evidence_from`.
 
 The passive sources run on every deploy before proposals. The active ones run after the checks so that
-time-to-first-proof is unchanged, on the deploys `discovery.active_on` names (default: the first).
+time-to-first-proof is unchanged, on the deploys `discovery.active_on` names (default: the first). A later
+deploy sends an anonymous GET and an OPTIONS only for the reads that never had one, such as a route it added,
+within `max_requests_new_reads`; an id is taken from traffic on the same collection, never invented.
 A damaged graph file starts a fresh history, with a note, and never stops the run.
 
 ## Safety

@@ -44,6 +44,7 @@ class CrawlBudget(_Strict):
 
 class IntrospectionBudget(_Strict):
     max_requests: int = Field(ge=0, le=200)
+    max_requests_new_reads: int = Field(default=0, ge=0, le=50)
     methods: tuple[str, ...]
     anonymous_get: bool
 

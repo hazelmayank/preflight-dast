@@ -10,7 +10,9 @@ discovery:
     max_requests: 60
     methods: [OPTIONS]             # learns allowed methods from the Allow header; never sends them
     anonymous_get: true            # a GET with no credentials shows whether a read needs a login
-  # When the active sources run. Later deploys carry the last active evidence forward.
+    max_requests_new_reads: 12     # after the first run, per deploy: only reads that were never asked
+  # When the active sources run. Later deploys carry the last active evidence forward, and ask only about
+  # the reads that have none.
   active_on: first_deploy          # first_deploy | every_deploy | never
 
 # Business workflows, in order. A step maps to every endpoint whose method and templated path match.

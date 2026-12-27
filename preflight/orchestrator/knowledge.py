@@ -20,8 +20,9 @@ from preflight.knowledge.builder import Evidence, build_graph
 from preflight.knowledge.graph import KnowledgeGraph, merge
 from preflight.knowledge.inventory import InventoryError, ServiceInventory, load_inventory
 from preflight.knowledge.policy import KnowledgePolicy, load_policy
+from preflight.recon.api_map import path_params
 from preflight.recon.crawler import CrawlReport, crawl
-from preflight.recon.introspect import IntrospectionReport, introspect
+from preflight.recon.introspect import IntrospectionReport, forbidden, introspect, with_sibling_ids
 from preflight.recon.router_dump import DeclaredRoute, RouterDumpError, load_router_dump
 from preflight.safety.killswitch import KillSwitchEngaged
 
@@ -43,11 +44,15 @@ def _safely(what: str, notes: list[str], fn: Callable[..., T], *args: Any) -> T 
 
 
 class KnowledgeKeeper:
-    def __init__(self, cfg: Config, client: ApiClient, policy: KnowledgePolicy | None = None):
-        self.cfg, self.client = cfg, client
+    def __init__(self, cfg: Config, client: ApiClient, policy: KnowledgePolicy | None = None,
+                 excluded: Callable[[str], bool] = lambda path: False):
+        """``excluded``: paths that are not part of the API (front-end files, the test harness). The
+        introspection budget is not spent on them."""
+        self.cfg, self.client, self.excluded = cfg, client, excluded
         self.policy = policy or load_policy()
         self.path = cfg.out_dir / GRAPH_FILE
         self.active_runs = 0
+        self._asked_later: set[str] = set()  # reads asked after the first active run: never asked twice
         # What a role crawl and introspection that a deploy interrupted had done, and the API map they did
         # it on: the next active run on the same map carries on from there.
         self._paused: tuple[str, CrawlReport | None, IntrospectionReport | None] | None = None
@@ -81,18 +86,7 @@ class KnowledgeKeeper:
         except DeployPending as stop:
             self._paused = (sig, getattr(stop, "partial", None), asked)
             raise
-        templates: dict[str, dict[str, list[str]]] = {}
-        gets: set[str] = set()
-        for e in recon.amap.endpoints.values():
-            ex = templates.setdefault(e.path, {})
-            for p, values in e.examples.items():
-                ex.setdefault(p, sorted(values))
-            if e.method == "GET":
-                gets.add(e.path)
-        for r in routes:
-            templates.setdefault(r.template, {})
-            if r.method == "GET":
-                gets.add(r.template)
+        templates, gets = self._templates(recon, routes)
         try:
             intro = _safely("introspection", notes, introspect, self.client, templates, gets,
                             d.introspection.max_requests, d.introspection.methods,
@@ -103,17 +97,64 @@ class KnowledgeKeeper:
         self.active_runs += 1
         return report, intro
 
+    def _templates(self, recon: Recon, routes: list[DeclaredRoute]
+                   ) -> tuple[dict[str, dict[str, list[str]]], set[str]]:
+        """Path template -> ids seen per parameter, and the templates that have a GET."""
+        templates: dict[str, dict[str, list[str]]] = {}
+        gets: set[str] = set()
+        for e in recon.amap.endpoints.values():
+            if self.excluded(e.path):
+                continue
+            ex = templates.setdefault(e.path, {})
+            for p, values in e.examples.items():
+                ex.setdefault(p, sorted(values))
+            if e.method == "GET":
+                gets.add(e.path)
+        for r in routes:
+            if self.excluded(r.template):
+                continue
+            templates.setdefault(r.template, {})
+            if r.method == "GET":
+                gets.add(r.template)
+        return with_sibling_ids(templates), gets
+
+    def unasked_reads(self, recon: Recon, graph: KnowledgeGraph | None) -> set[str]:
+        """Reads that no anonymous GET was ever sent to: a route a later deploy added, or one whose id was
+        first seen after the active run. Empty until that run is done, and when the policy turns this off."""
+        d = self.policy.discovery
+        if (graph is None or not self.active_runs or d.active_on == "never"
+                or not d.introspection.anonymous_get or not d.introspection.max_requests_new_reads):
+            return set()
+        templates, gets = self._templates(recon, [])
+        return {t for t in gets - self._asked_later
+                if not forbidden(t) and all(templates[t].get(p) for p in path_params(t))
+                and graph.nodes.get(f"endpoint:GET {t}", {}).get("anonymous_status") is None}
+
+    def _ask(self, recon: Recon, reads: set[str], notes: list[str]) -> IntrospectionReport | None:
+        d, templates = self.policy.discovery.introspection, self._templates(recon, [])[0]
+        report = _safely("introspection of new reads", notes, introspect, self.client,
+                         {t: templates[t] for t in reads}, reads, d.max_requests_new_reads, d.methods)
+        if report is not None:
+            asked = {p.template for p in report.probes if p.kind == "anonymous"}
+            self._asked_later |= asked | {t for kind, t in report.refused if kind == "anonymous"}
+        return report
+
     @property
     def paused(self) -> bool:
         """An active run was interrupted by a deploy and waits to carry on."""
         return self._paused is not None
 
     def update(self, recon: Recon, version: str, bundle: str, confirmed: list[tuple[str, str, str]],
-               active: bool, trigger: str = "") -> KnowledgeGraph:
+               active: bool, trigger: str = "", reads: set[str] | None = None) -> KnowledgeGraph:
+        """Build the graph for this deploy and merge it into the stored one. ``reads``: with ``active``
+        off, the only reads to ask about (see ``unasked_reads``)."""
         notes: list[str] = []
         routes = self._routes(version, notes)
         inventory = self._inventory(notes)
-        crawl_report, intro = self.active(recon, routes, notes) if active else (None, None)
+        if active:
+            crawl_report, intro = self.active(recon, routes, notes)
+        else:
+            crawl_report, intro = None, self._ask(recon, reads, notes) if reads else None
         graph = build_graph(Evidence(recon.amap, recon.labels, recon.steps, self.cfg.accounts, crawl_report,
                                      intro, routes or None, inventory, confirmed,
                                      self.cfg.profile.owner_field), self.policy)
