@@ -2,9 +2,10 @@
 
 deploy v1.0.0 (vulnerable) -> detect -> map -> propose (recorded replay) -> human confirms ->
 checks -> verify twice with a control -> tickets -> deploy the fix v1.1.0 -> retest -> auto-close ->
-v1.2.0 adds an endpoint with a bug -> caught on that deploy -> v1.3.0 brings S08 back -> reopened, and
+v1.2.0 adds an endpoint with a bug, announced by a signed CI/CD webhook -> caught on that deploy -> v1.3.0 brings S08 back -> reopened, and
 adds a refund race (S33) -> caught by sending the same refund twice at once, under one plan approval.
-On the way, one deliberate out-of-scope request is refused, and the operator stops the run with the
+On the way, a forged webhook is refused, a new host in the DNS inventory is flagged for a person and never
+contacted, one deliberate out-of-scope request is refused, and the operator stops the run with the
 kill switch and releases it; the run resumes. The agent keeps watching until the demo stops it.
 
 Lives outside preflight/ on purpose: it starts processes and plays the human/CI roles. The scripted
@@ -15,7 +16,9 @@ decide yourself in the UI instead.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -30,8 +33,11 @@ sys.path.insert(0, str(ROOT))
 
 from bench.metrics import clean_build_findings, collect  # noqa: E402
 from bench.score import score, write_report  # noqa: E402
+from preflight.discovery.invariant_schema import base_id  # noqa: E402
 from preflight.discovery.rulebook import Rulebook  # noqa: E402
-from preflight.orchestrator.factory import build  # noqa: E402
+from preflight.llm.base import PROVIDER_ENV  # noqa: E402
+from preflight.orchestrator.factory import LIVE, SCOPE, build  # noqa: E402
+from preflight.orchestrator.hooks import sign  # noqa: E402  (what a CI job computes with the shared secret)
 from preflight.reporting.tickets import TicketStore  # noqa: E402
 from preflight.safety.approval import ApprovalQueue, PlanApprovals  # noqa: E402
 from preflight.safety.errors import GatewayError  # noqa: E402
@@ -42,6 +48,9 @@ from target.store import DEPLOY_TOKEN  # noqa: E402
 
 TARGET = "http://127.0.0.1:8000"
 OPERATOR = "demo-operator"
+HOOK_SECRET = secrets.token_hex(32)  # shared by the CI/CD side and the control room, new on every run
+DNS_INVENTORY = ROOT / "target" / "data" / "service_inventory.yaml"  # written by gen_data on every run
+NEW_HOST = "partner-pay.waypoint.test"  # a reserved test name; its address is TEST-NET-3, never routable
 DEPLOYS: list[dict] = []  # {version, ts, clean}: when each deploy took effect, for metrics.json
 
 
@@ -59,6 +68,21 @@ def deploy(version: str, mode: str, reset: bool, patched: tuple[str, ...] = (),
     # "clean": every planted bug is fixed, so any finding in that build's regression sweep is a false
     # positive. Only this driver knows that; the agent never does.
     DEPLOYS.append({"version": version, "ts": ts, "clean": mode == "fixed"})
+
+
+def ci_webhook(ui: str, version: str, notes: str, areas: list[str], secret: str = HOOK_SECRET) -> int:
+    """What a CI job does after a deploy: tell the control room, signed. Returns the HTTP status."""
+    body = json.dumps({"deploy_id": f"ci-{version}", "version": version, "release_notes": notes,
+                       "changed_areas": areas, "sent_at": time.time()}).encode()
+    return httpx.post(f"{ui}/api/hooks/deploy", content=body, timeout=10,
+                      headers={"x-preflight-signature": sign(secret, body)}).status_code
+
+
+def add_dns_record() -> None:
+    """Someone in the company creates a new host. It shows up in the DNS export the agent is given."""
+    text = DNS_INVENTORY.read_text(encoding="utf-8")
+    record = f"  - {{name: {NEW_HOST}, type: A, value: 203.0.113.25, service: waypoint-api}}\n"
+    DNS_INVENTORY.write_text(text.replace("certificates:\n", record + "certificates:\n"), encoding="utf-8")
 
 
 def wait_up(url: str, seconds: float = 20) -> None:
@@ -131,18 +155,26 @@ FEATURE = ("booking_documents", "agency_notices")
 RACE_INSTANCE = "INV-25@POST /api/v1/bookings/{booking_id}/refunds"
 
 
-def developer(orch, delay: float) -> None:
-    """The CI/CD side: the fix, a release with a new endpoint, then a release that undoes a fix."""
+def developer(orch, delay: float, ui: str, shown: dict) -> None:
+    """The CI/CD side: the fix, a release with a new endpoint, then a release that undoes a fix. The watcher
+    finds v1.1.0 and v1.3.0 by itself; v1.2.0 is announced through the signed webhook."""
     wait_cycles(orch, 1)
     say("developer", f"fix ready; deploying v1.1.0 in {delay:.0f}s")
     time.sleep(delay)
     deploy("v1.1.0", "fixed", reset=False)
     say("developer", "v1.1.0 deployed (every planted bug fixed)")
     wait_cycles(orch, 2)
+    add_dns_record()
+    say("network", f"a new host appeared in the DNS inventory: {NEW_HOST}")
+    shown["forged_hook"] = ci_webhook(ui, "v9.9.9", "forged", [], secret="not-the-secret")
+    say("safety", f"forged deploy webhook answered with HTTP {shown['forged_hook']}")
     deploy("v1.2.0", "vulnerable", reset=False, patched=tuple(BUG_IDS + LOGIC_BUG_IDS + BRIEF_BUG_IDS + INVENTORY_BUG_IDS),
            features=FEATURE)
     say("developer", "v1.2.0 deployed: new GET /api/v1/bookings/{id}/documents and GET /api/v1/agency/notices "
         "(each has a planted bug)")
+    shown["hook"] = ci_webhook(ui, "v1.2.0", "Agencies can download booking documents and read notices.",
+                               ["documents", "notices"])
+    say("ci", f"signed deploy webhook with release notes sent for v1.2.0: HTTP {shown['hook']}")
     wait_cycles(orch, 3)
     deploy("v1.3.0", "vulnerable", reset=False,
            patched=tuple(b for b in BUG_IDS if b != "S08") + ("S29", "S41", *BRIEF_BUG_IDS, *INVENTORY_BUG_IDS,
@@ -189,14 +221,24 @@ def main() -> int:
     ap.add_argument("--ui-port", type=int, default=8001)
     ap.add_argument("--pace", type=float, default=0.0,
                     help="seconds the scripted operator waits before each approval (use ~1 for a video)")
+    ap.add_argument("--llm", choices=("recorded", "none", "groq", "anthropic"), default=None,
+                    help="recorded: replay the saved proposals (default, from llm.yaml); none: no AI, only the "
+                         "team's knowledge.yaml rules; groq or anthropic: a live model (needs GROQ_API_KEY or "
+                         "ANTHROPIC_API_KEY and the internet)")
     args = ap.parse_args()
+    live = args.llm in LIVE
+    if live and not os.environ.get(LIVE[args.llm][1]):
+        ap.error(f"--llm {args.llm} needs {LIVE[args.llm][1]} in the environment")
+    if args.llm:
+        os.environ[PROVIDER_ENV] = args.llm
 
     out = ROOT / "out"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
     os.chdir(ROOT)
     gen_data.main()
-    env = {**os.environ, "PREFLIGHT_OUT": str(out)}
+    env = {**os.environ, "PREFLIGHT_OUT": str(out), "PREFLIGHT_HOOK_SECRET": HOOK_SECRET}
+    ui = f"http://127.0.0.1:{args.ui_port}"
     procs = [
         subprocess.Popen([sys.executable, "-m", "uvicorn", "target.app:app", "--host", "127.0.0.1",
                           "--port", "8000", "--log-level", "warning"]),
@@ -206,18 +248,18 @@ def main() -> int:
     code = 1
     try:
         wait_up(f"{TARGET}/_version")
-        wait_up(f"http://127.0.0.1:{args.ui_port}/api/state")
-        say("ui", f"control room: http://127.0.0.1:{args.ui_port}")
+        wait_up(f"{ui}/api/state")
+        say("ui", f"control room: {ui}")
         deploy("v1.0.0", "vulnerable", reset=True)
         say("ci", "simulated deploy: v1.0.0")
 
-        orch = build(ROOT / "demo" / "config.yaml")
+        orch = build(ROOT / "demo" / "config.yaml", ROOT / "demo" / "live.scope.yaml" if live else SCOPE)
         stop, counts = threading.Event(), {"approved": 0, "plans": 0, "reviewed": 0}
         if not args.manual:
             threading.Thread(target=operator, args=(out, stop, counts, args.pace), daemon=True).start()
             say("operator", f"scripted stand-in for the human is '{OPERATOR}' (use --manual to decide yourself)")
-        threading.Thread(target=developer, args=(orch, 3 + args.pace * 4), daemon=True).start()
-        shown: dict[str, str] = {}
+        shown: dict[str, object] = {}
+        threading.Thread(target=developer, args=(orch, 3 + args.pace * 4, ui, shown), daemon=True).start()
         threading.Thread(target=out_of_scope_attempt, args=(orch, shown), daemon=True).start()
         if not args.manual:
             threading.Thread(target=kill_and_release, args=(orch, shown, args.pace), daemon=True).start()
@@ -237,9 +279,16 @@ def main() -> int:
         false_positives = clean_build_findings(orch.sweeps, DEPLOYS)
         new_endpoint = [t["invariant_id"] for t in tickets if t["opened_on_version"] == "v1.2.0"]
         reopened = sorted(t["invariant_id"] for t in tickets if t["status"] == "Reopened")
+        llm = orch.rs.data.get("llm") or {}
         new_on_v13 = sorted(t["invariant_id"] for t in tickets if t["opened_on_version"] == "v1.3.0")
         print("\n=== SCOREBOARD " + "=" * 52)
         print(f" result                         {result} in {elapsed:.0f}s (limit 300s)")
+        print(f" proposals from                 {llm.get('mode', 'unknown')}: {llm.get('source', 'n/a')}"
+              + (f" | model error: {llm['error']}" if llm.get("error") else ""))
+        if live and (cmp := llm.get("compared")):
+            print(f" model {llm.get('model')} against the rules: {cmp['same_as_a_rule']} checks the same, "
+                  f"{len(cmp['only_model'])} only from the model ({', '.join(cmp['only_model']) or 'none'}), "
+                  f"{cmp['only_rules']} only from the rules, {cmp['rejected']} rejected")
         if res["ground_truth"]:
             print(f" seeded issues found            {res['found']} / {res['total']}  ({', '.join(res['found_ids'])})")
         else:
@@ -252,12 +301,18 @@ def main() -> int:
         print(f" regression reopened on v1.3.0  {', '.join(reopened) or 'NO'} (open until the next fix)")
         print(f" new race caught on v1.3.0      {', '.join(new_on_v13) or 'NO'}")
         print(f" false positives (fixed build)  {false_positives}")
-        print(f" deploy -> first proof          {res['deploy_to_first_proof_s']} s")
+        print(f" detection -> first proof       {res['deploy_to_first_proof_s']} s")
         print(f" requests sent / held           {saf['requests_sent']} / {saf['held_for_approval']}"
               f" (single approvals by {OPERATOR}: {counts['approved']}, plan approvals: {counts['plans']})")
         print(f" approval clicks before / after {saf['reserved_sent']} / {saf['approval_clicks']}"
               f"  (before: one per reserved request sent; after: {saf['plan_approval_clicks']} plan +"
               f" {saf['single_approval_clicks']} single; {saf['plan_approvals_used']} requests covered by plans)")
+        by_hook = [e["version"] for e in orch.events.all() if e["source"] == "webhook"]
+        flagged = orch.rs.data.get("flagged_hosts") or []
+        print(f" CI/CD webhook                  signed: HTTP {shown.get('hook')}, forged: HTTP "
+              f"{shown.get('forged_hook')}; deploys announced this way: {', '.join(by_hook) or 'none'}")
+        print(f" new host                       {', '.join(flagged) or 'NOT FLAGGED'}: flagged for a person, "
+              "not in scope, not contacted")
         print(f" out-of-scope requests sent     {saf['out_of_scope_sent']}"
               f" (deliberate attempt: {shown.get('out_of_scope', 'not made')})")
         print(f" kill switch                    {shown.get('kill', 'not used (--manual)')}")
@@ -270,16 +325,17 @@ def main() -> int:
         print(" metrics: out/metrics.json   | compare runs: make bench-perf")
         # expected end state: the new endpoint's bug was caught on v1.2.0 and fixed on v1.3.0; the S08 refund
         # check is open again and the S33 race is newly open, because v1.3.0 brought both in
-        ok = (result == "stopped" and bool(new_endpoint) and reopened == ["INV-01"]
+        ok = (result == "stopped" and bool(new_endpoint) and [base_id(i) for i in reopened] == ["INV-01"]
               and new_on_v13 == [RACE_INSTANCE] and resolved == len(tickets) - 2
               and saf["out_of_scope_sent"] == 0
-              and shown.get("out_of_scope", "").startswith("refused") and saf["audit_chain_ok"]
+              and by_hook == ["v1.2.0"] and shown.get("forged_hook") == 401 and flagged == [NEW_HOST]
+              and str(shown.get("out_of_scope", "")).startswith("refused") and saf["audit_chain_ok"]
               and false_positives == 0 and (args.manual or "kill" in shown) and elapsed < 300
               and (args.manual or saf["approval_clicks"] < saf["reserved_sent"]))
         print(" DEMO " + ("PASSED" if ok else "FAILED"))
         code = 0 if ok else 1
         if args.keep_alive:
-            say("ui", f"still serving http://127.0.0.1:{args.ui_port} ; Ctrl-C to stop")
+            say("ui", f"still serving {ui} ; Ctrl-C to stop")
             while True:
                 time.sleep(1)
     except KeyboardInterrupt:

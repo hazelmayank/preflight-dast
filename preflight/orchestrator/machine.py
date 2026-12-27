@@ -9,15 +9,16 @@ tampered with; the run stops until a human releases the switch and restarts it.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from typing import Any
 
 from preflight.discovery.invariant_schema import CheckPlan, base_id
-from preflight.discovery.invariants import propose_invariants
+from preflight.discovery.invariants import Proposal, propose_invariants, question, validate_candidate
 from preflight.discovery.rulebook import Rulebook
-from preflight.discovery.rules import propose_from_graph
-from preflight.execution.client import APPROVAL_POLL_S, ApiClient, DeployPending, Inconclusive
+from preflight.discovery.rules import propose_from_graph, settle
+from preflight.execution.client import APPROVAL_POLL_S, ApiClient, Blocked, DeployPending, Inconclusive
 from preflight.execution.flow import Flow
 from preflight.execution.oracle import CheckContext
 from preflight.execution.personas import PersonaPool
@@ -25,9 +26,10 @@ from preflight.execution.registry import check_for
 from preflight.execution.verifier import verify
 from preflight.knowledge.graph import KnowledgeGraph
 from preflight.knowledge.inventory import InventoryError, load_inventory
-from preflight.llm import LLMClient, load_llm_config
+from preflight.llm import LLMClient, LLMError, load_llm_config
 from preflight.planning.explain import explain
 from preflight.planning.planner import plan_checks
+from preflight.recon.api_map import NO_VALUES
 from preflight.recon.har_parser import load_steps
 from preflight.reporting.retest import retest_tickets
 from preflight.reporting.tickets import TicketStore
@@ -61,8 +63,9 @@ class Orchestrator:
         self.plans: dict[str, CheckPlan] = {}
         self.recon: Recon | None = None
         self.graph: KnowledgeGraph | None = None
+        # what a live model was last asked, and where its answer came from
+        self._asked: tuple[dict[str, Any], dict[str, str]] | None = None
         self.rule_skips: list[dict[str, str]] = []  # rule matches not turned into checks, and why
-        self.unplanned: list[str] = []
         self.ctx: CheckContext | None = None
         self.personas = PersonaPool(cfg.personas)  # one pool for the run: a set-aside persona stays aside
         self.snapshot: watcher.Snapshot | None = None
@@ -153,7 +156,7 @@ class Orchestrator:
         try:
             while True:
                 try:
-                    live = snap or watcher.poll(self.client)
+                    live = snap or watcher.poll(self.client, self.cfg.profile)
                     if (self.processed is not None and not live.changed_from(self.processed)
                             and not self.triggers):
                         self._to("MONITORING", f"{live.version} was already processed before the restart "
@@ -171,6 +174,13 @@ class Orchestrator:
                     if not self._await_release(str(exc)):
                         return "paused"
                     snap = None  # resume: look at what is deployed now and redo that deploy's cycle
+                except Blocked:
+                    raise  # refused by policy, not an outage: retrying cannot help
+                except Inconclusive as exc:
+                    if not self._await_target(str(exc)):
+                        self._to("STOPPED", f"{self._stop_reason}; {self._ticket_summary()}")
+                        return "stopped"
+                    snap = None
         except TimeoutError as exc:
             self._to("STOPPED", f"stopped: {exc}; {self._ticket_summary()}")
             return "timeout"
@@ -216,10 +226,35 @@ class Orchestrator:
         self._to("DETECTING", "kill switch released; resuming with the deploy that is live now")
         return True
 
+    def _await_target(self, reason: str) -> bool:
+        """The target stopped answering (often a restart in the middle of a deploy): keep asking for its
+        version, slower each time up to 5 s, and redo the interrupted deploy's cycle once it answers. False
+        when the run is stopped meanwhile; TimeoutError after ``monitor_timeout_s`` when that is set."""
+        self._to("DETECTING", f"the target is not answering ({reason[:200]}); waiting for it to come back")
+        limit, wait = self.cfg.monitor_timeout_s, self.cfg.poll_s
+        deadline = time.monotonic() + limit if limit else None
+        while not self._stop.wait(wait):
+            try:
+                self.gw.killswitch.check()
+                version = watcher.version(self.client, self.cfg.profile)
+            except KillSwitchEngaged:
+                return True  # the main loop meets the stop on its next poll and waits for the release there
+            except Blocked:
+                raise
+            except Inconclusive:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise TimeoutError(f"the target did not answer for {limit:.0f} s") from None
+                wait = min(wait * 2, 5.0)
+                continue
+            self._to("DETECTING", f"the target answers again ({version}); carrying on")
+            return True
+        return False
+
     def _context(self) -> CheckContext:
         assert self.recon is not None
-        return CheckContext(self.client, Flow(self.client, load_steps(self.cfg.har)),
-                            self.cfg.accounts, self.recon.amap.to_dict(),
+        steps = load_steps(self.cfg.har, profile=self.cfg.profile, roles=self.cfg.roles)
+        return CheckContext(self.client, Flow(self.client, steps, self.cfg.profile),
+                            self.cfg.accounts, self.recon.amap.to_dict(), profile=self.cfg.profile,
                             version=self.snapshot.version if self.snapshot else "", personas=self.personas)
 
     def _cycle(self, snap: watcher.Snapshot) -> None:
@@ -256,7 +291,7 @@ class Orchestrator:
         self._check_hosts()
         self._map()
         self._mark("inventory_ready")
-        self.hot = error_spikes(self.errors.rows())
+        self.hot = error_spikes(self.errors.rows(), learned=self.recon.amap.path_values)
         if self.hot:
             self._to("MAPPING", f"5xx spike since the last deploy on {', '.join(self.hot)}: checked first")
         self._propose()
@@ -336,26 +371,63 @@ class Orchestrator:
         self._update_knowledge(active=False)
         self.ctx = self._context()
 
+    def _ask_model(self, amap: dict[str, Any], mode: str) -> tuple[Proposal, dict[str, str]]:
+        """The model's proposals for this deploy and where they come from. A live model is asked again only
+        when the shape of the API changed. What it named on an earlier deploy stands: a new answer adds
+        checks, and neither drops one nor changes one that a person already decided on."""
+        if mode == "live" and self._asked and self._asked[0] == question(amap):
+            self._to("PROPOSING", "the API map is the same as when the model was last asked: its proposals "
+                                  "are kept, no new call")
+            return self._keep_proposals(amap), self._asked[1]
+        self._to("PROPOSING", "no model configured: the team's knowledge.yaml rules say which checks apply"
+                 if mode == "rules" else f"asking {self.llm.name} which catalogued invariants apply where")
+        proposal = propose_invariants(self.llm, amap, load_llm_config()["low_confidence_below"])
+        prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
+        if mode == "live":
+            self._save_reply(proposal, prov)
+            self._asked = (question(amap), prov)
+            earlier = self._keep_proposals(amap)
+            had = {c.id for c in earlier.accepted}
+            proposal.accepted = earlier.accepted + [c for c in proposal.accepted if c.id not in had]
+            proposal.sources = {**proposal.sources, **earlier.sources}
+        return proposal, prov
+
     def _propose(self) -> None:
         assert self.recon is not None
-        self._to("PROPOSING", f"asking {self.llm.name} which catalogued invariants apply where")
-        threshold = load_llm_config()["escalate_below_confidence"]
-        amap = self.recon.amap.to_dict()
-        proposal = propose_invariants(self.llm, amap, threshold)
-        prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
-        self.gw.audit.append("agent_action", action="propose_invariants", llm=self.llm.name,
-                             prompt_version=proposal.prompt_version, provenance=prov,
+        mode = getattr(self.llm, "mode", "unknown")
+        amap, error = self.recon.amap.to_dict(), ""
+        try:
+            proposal, prov = self._ask_model(amap, mode)
+        except LLMError as exc:  # the model is optional: the rules carry the run on, and say so
+            mode, error = "rules", str(exc)[:300]
+            proposal = self._keep_proposals(amap)
+            prov = {"source": "team-authored rules in knowledge.yaml (the model failed)", "model": "none"}
+            self._to("PROPOSING", f"the model could not be used ({error}); going on with the knowledge.yaml "
+                                  f"rules and {len(proposal.accepted)} proposals from earlier deploys")
+        version = "none" if mode == "rules" else proposal.prompt_version
+        self.gw.audit.append("agent_action", action="propose_invariants", llm=self.llm.name, mode=mode,
+                             prompt_version=version, provenance=prov, error=error,
                              accepted=[c.id for c in proposal.accepted],
                              rejected=len(proposal.rejected), low_confidence=proposal.low_confidence_ids)
-        rules = propose_from_graph(self.graph, amap, proposal.accepted) if self.graph else None
+        # a proposal with a bare id is from an older recording and stands for its endpoint; every other one is
+        # compared with the rules
+        bare = [c for c in proposal.accepted if "@" not in c.id]
+        rules = (propose_from_graph(self.graph, amap, bare, self.knowledge.policy.parameters)
+                 if self.graph else None)
+        compared: dict[str, Any] = {}
         if rules is not None:
-            proposal.accepted.extend(rules.accepted)
+            compared = settle(proposal, rules)
             self.rule_skips = rules.skipped
             self.gw.audit.append("agent_action", action="propose_from_rules",
-                                 accepted=[c.id for c in rules.accepted], skipped=len(rules.skipped))
-            self._to("PROPOSING", f"knowledge.yaml rules add {len(rules.accepted)} checks on other "
+                                 accepted=[c.id for c in rules.accepted], skipped=len(rules.skipped),
+                                 compared=compared)
+            self._to("PROPOSING", f"knowledge.yaml rules add {compared['only_rules']} checks on other "
                                   f"endpoints; {len(rules.skipped)} rule matches left out (reasons in "
                                   "out/plan.json)")
+            if mode == "live":
+                self._to("PROPOSING", f"model and rules agree on {compared['same_as_a_rule']} checks, "
+                                      f"{len(compared['only_model'])} came only from the model (each needs "
+                                      f"its own human decision), {compared['rejected']} were rejected")
         changed = [tuple(n.removeprefix("endpoint:").split(" ", 1))
                    for n in (self.graph.deployments[-1]["changed"] if self.graph else [])]
         carried = self.rulebook.propose(proposal, prov, changed)
@@ -366,22 +438,47 @@ class Orchestrator:
         if carried["carried"]:
             self._to("PROPOSING", f"{carried['carried']} earlier decisions carry over; "
                                   f"{len(self.rulebook.awaiting_confirmation())} proposals need a person")
-        self.rs.set(llm={"client": self.llm.name, **prov}, invariants=self._invariant_rows())
+        self.rs.set(llm={"client": self.llm.name, "mode": mode, "error": error, "compared": compared, **prov},
+                    invariants=self._invariant_rows())
+
+    def _save_reply(self, proposal: Proposal, prov: dict[str, str]) -> None:
+        """Save what a live model answered, in the format of a recording, so that it can be replayed offline
+        later under its true origin."""
+        assert self.snapshot is not None
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", self.snapshot.version)[:40]
+        folder = self.cfg.out_dir / "llm"
+        folder.mkdir(exist_ok=True)
+        replace_file(folder / f"propose_invariants-{name}.json", json.dumps({
+            "source": f"recorded from a {prov.get('source', 'live call')} on {time.strftime('%Y-%m-%d')}",
+            "model": prov.get("model", self.llm.name), "prompt_version": proposal.prompt_version,
+            "response": proposal.reply}, indent=1) + "\n")
+
+    def _keep_proposals(self, amap: dict[str, Any]) -> Proposal:
+        """What the model proposed on earlier deploys and still fits this deploy's map, so a person's
+        decisions on it stay valid when the model cannot be reached."""
+        known = {(e["method"], e["path"]) for e in amap["endpoints"]}
+        out = Proposal(llm=self.llm.name)
+        for cand, source, low in self.rulebook.proposed_by_model():
+            try:
+                out.accepted.append(validate_candidate(cand.model_dump(), known))
+            except ValueError:  # its endpoint is gone
+                continue
+            out.sources[cand.id] = source
+            if low:
+                out.low_confidence_ids.append(cand.id)
+        return out
 
     def _plan(self) -> None:
         confirmed = self.rulebook.confirmed()
         self._to("PLANNING", f"{len(confirmed)} confirmed invariants; one check plan each")
-        planned = plan_checks(self.llm, confirmed)
-        self.plans = {p.invariant_id: p for p in planned.plans}
-        self.gw.audit.append("agent_action", action="plan_checks", llm=self.llm.name,
-                             prompt_version=planned.prompt_version, plans=sorted(self.plans),
-                             rejected=len(planned.rejected), unplanned=planned.unplanned)
-        self.unplanned = planned.unplanned
+        self.plans = {p.invariant_id: p for p in plan_checks(confirmed)}
+        self.gw.audit.append("agent_action", action="plan_checks", planner="code", plans=sorted(self.plans))
         self._write_plan()
 
     def _invariant_rows(self) -> list[dict[str, Any]]:
         return [{**v["invariant"], "status": v["status"], "low_confidence": v["low_confidence"],
-                 "decided_by": v["decided_by"], "active": v.get("active", True)}
+                 "decided_by": v["decided_by"], "active": v.get("active", True),
+                 "source": v.get("source", "unknown")}
                 for v in self.rulebook.data()["items"].values()]
 
     def _update_knowledge(self, active: bool) -> None:
@@ -407,7 +504,7 @@ class Orchestrator:
         """out/plan.json: every check selected or skipped on every endpoint, and why."""
         assert self.recon is not None and self.snapshot is not None
         report = explain(self.snapshot.version, self.recon.amap.to_dict(), self.graph,
-                         self.rulebook.data()["items"], self.plans, self.unplanned, self.rule_skips)
+                         self.rulebook.data()["items"], self.plans, self.rule_skips)
         (self.cfg.out_dir / "plan.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
         self.rs.set(plan=report["summary"])
 
@@ -445,7 +542,7 @@ class Orchestrator:
             return None
         self._yield_check = (seen, time.monotonic())
         try:
-            live = watcher.version(self.client)
+            live = watcher.version(self.client, self.cfg.profile)
         except Inconclusive:
             return None  # cannot tell now: carry on and ask again later
         return f"deploy {live} detected" if self.snapshot and live != self.snapshot.version else None
@@ -553,8 +650,20 @@ class Orchestrator:
                                  deployed_at=self.t_detect)
         for tid, result in results.items():
             self._to("RETESTING", f"{tid}: {result}")
+        for inv in {t["invariant_id"] for t in todo} & set(self.checks):  # the check table shows it too
+            self.checks[inv].update(self._retest_verdict([results[t["id"]] for t in todo
+                                                          if t["invariant_id"] == inv]))
         self._publish()
         return {t["invariant_id"] for t in todo}
+
+    def _retest_verdict(self, outcomes: list[str]) -> dict[str, Any]:
+        """What the retest of a check's tickets says about the check: clean only when every ticket is
+        resolved, still violated when any ticket is, and otherwise no verdict."""
+        assert self.snapshot is not None
+        status = ("confirmed" if "still_vulnerable" in outcomes
+                  else "rejected" if set(outcomes) == {"resolved"} else "inconclusive")
+        return {"after_fix": status, "latest": {"status": status, "reason": "retest of the open tickets",
+                                                "trials": 1, "version": self.snapshot.version}}
 
     def _settle(self, inv: str, causes: list[str], version: str) -> None:
         """A check that ran in full this cycle settles the open tickets of its invariant: a ticket whose
@@ -586,10 +695,10 @@ class Orchestrator:
         deadline = time.monotonic() + limit if limit else None
         while not self._stop.is_set():
             self.gw.killswitch.check()
-            snap = watcher.poll(self.client)
+            snap = watcher.poll(self.client, self.cfg.profile)
             # A poll reads the version and the bundle separately, so a deploy landing in between gives a
             # torn snapshot (old version, new bundle). Accept a change only when a second poll agrees.
-            if snap.changed_from(self.snapshot) and watcher.poll(self.client) == snap:
+            if snap.changed_from(self.snapshot) and watcher.poll(self.client, self.cfg.profile) == snap:
                 return snap
             if self.snapshot is not None and self._signals():
                 return self.snapshot
@@ -603,7 +712,8 @@ class Orchestrator:
         inventory does not have: something was deployed that the version and bundle did not show."""
         self._check_hosts()
         rows, known = self.access.rows(), known_endpoints(self.graph)
-        if rows and known is not None and (new := new_routes(rows, known)):
+        learned = self.recon.amap.path_values if self.recon else NO_VALUES
+        if rows and known is not None and (new := new_routes(rows, known, learned)):
             self.triggers.append(f"access log: new route {', '.join(new[:5])}")
             return True
         return False

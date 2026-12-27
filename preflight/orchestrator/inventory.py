@@ -100,8 +100,8 @@ class InventoryKeeper:
 
     def classify(self, amap: ApiMap) -> list[Label]:
         self.notes = []
-        self.labels = classify(amap, read_logs(self.cfg.logs_30d), read_logs(self.cfg.logs_90d),
-                               self.inputs())
+        self.labels = classify(amap, read_logs(self.cfg.logs_30d, amap.path_values),
+                               read_logs(self.cfg.logs_90d, amap.path_values), self.inputs())
         return self.labels
 
     def found(self) -> dict[str, set[str]]:
@@ -185,6 +185,10 @@ class InventoryKeeper:
         hist = _safely("host history", self.notes, load_host_history, self.cfg.host_history) \
             if self.cfg.host_history else None
         hosts = host_timeline(hist) if hist else {}
+        for r in services.dns if services else []:  # a new record is here before any history snapshot has it
+            if r.type != "CNAME":
+                hosts.setdefault(r.name, {"address": r.value, "first_seen": "", "last_seen": "",
+                                          "sources": ["dns"], "current": True})
         if self.cfg.archive and (arch := _safely("archive", self.notes, load_archive, self.cfg.archive)):
             for c in arch.captures:  # hosts the archive saw but no DNS/CT snapshot did
                 hosts.setdefault(c.host, {"address": "", "first_seen": c.when, "last_seen": c.when,

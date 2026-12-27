@@ -1,6 +1,47 @@
 # Round 2 acceptance matrix
 
-**Status: in use, rows last reviewed 2026-12-15** against commit `0e37b46`. The identity and session checks landed on `main` in `a585d37`; rows have not been re-checked against it.
+**Status on 2026-12-27** is in the next section. Sections A to E below it are the plan as written on 2026-12-15 against
+commit `0e37b46`. They are kept so that plan and result can be compared: their *Now* column and the files tagged
+`[N]` are not today's state. For the problem statement itself, see [PS_COVERAGE.md](PS_COVERAGE.md).
+
+## Status on 2026-12-27
+
+*Done* means the tests named here exist and run in CI. Nobody outside the team has checked the rows.
+
+| Id | Requirement | Status | Tests, or what is missing |
+|---|---|---|---|
+| R01 | Identity rules | Done: INV-09, 10, 11, 26, 27, 28, 29, 30 and 34 | `test_identity_checks.py` |
+| R02 | Identity continuity graph | **Not built.** A prototype is archived. The account-takeover check records its own five steps instead | |
+| R03 | Stateful takeover engine | Partly: one full chain (INV-30), proven twice and tried again after the fix. The other two planned chains are single checks (INV-09, INV-11) | `test_identity_checks.py`, `test_ui_views.py` |
+| R04 | API discovery at run time | Done | `test_recon_coverage.py`, `test_discovery_live.py` |
+| R05 | Shadow and zombie labels | Done | `test_inventory_labels.py`, `test_inventory_live.py` |
+| R06 | Tests follow the deploy's changes | Done | `test_orchestrator_e2e.py`, `test_run_loop.py` |
+| R07 | Strict live-model answers | Done: a dated live answer passes the same validation unedited and is what the demo replays. See [EXTERNAL_RUNS.md](EXTERNAL_RUNS.md) | `test_live_llm.py`, `test_invariant_proposals.py` |
+| R08 | Works with no model | Done: `--llm none` | `test_orchestrator_e2e.py` |
+| R09 | Safety gateway | Done | `test_gateway.py`, `test_gateway_hardening.py`, `test_safety_adversarial.py` |
+| R10 | Human approval | Done | `test_approval.py`, `test_plan_approval.py`, `test_human_decisions_audit.py` |
+| R11 | Evidence check | Done: a server error or a rate limit is never read as clean | `test_finding_quality.py`, `test_checks.py` |
+| R12 | Tickets | Done | `test_triage_reporting.py`, `test_finding_quality.py` |
+| R13 | Business blast radius | Partly: money per attempt, tenants, roles and resources are on the ticket. There is no separate model | `test_triage_reporting.py` |
+| R14 | Suggested fixes | Partly: a text per check (`fixes.yaml`), no code patch | `test_triage_reporting.py` |
+| R15 | Retest after a deploy | Done: Resolved, still open, Reopened | `test_orchestrator_e2e.py` |
+| R16 | Independent blind evaluation | **Not done.** One public app was run instead, see [EXTERNAL_RUNS.md](EXTERNAL_RUNS.md) | |
+| R17 | Docker Compose | Done: image built in CI | `.github/workflows/ci.yml` |
+| R18 | Executive view | Done: three answers on the Live map, "unknown" when there is no evidence | `test_ui_views.py` |
+| S01 | No automatic approval | Done in code | `test_no_auto_approve.py` |
+| S02 | No external target traffic | Done | `test_ceiling.py`, `test_gateway.py` |
+| S03 | No destructive wallet action | Changed: the test app now has a wallet, so INV-24 can be tested. A payout needs a named human and moves synthetic money only | `test_plan_scope.py`, `test_checks.py` |
+| S04 | No ground-truth access | Done in code | `test_seed_isolation.py` |
+| S05 | One network exit | Done | `test_egress_guard.py` |
+| S06 | Encoded risky paths are held | Done | `test_gateway_hardening.py` |
+| S07 | The agent cannot deploy | Done | `test_ceiling.py` |
+| S08 | Personas never share cookies | Done | `test_gateway_hardening.py` |
+| S09 | No secrets in any output | Done | `test_redaction.py`, `test_data_minimisation.py` |
+| S10 | The model cannot execute | Done | `test_live_llm.py`, `test_invariant_proposals.py` |
+| S11 | Synthetic accounts only | Done | `test_vault.py` |
+| S12 | Kill switch stops everything | Done | `test_killswitch.py`, `test_gateway_hardening.py` |
+| S13 | Tamper-evident audit log | Partly: edits and cuts are detected. Rewriting the log and its head file together, with no run active, is not | `test_audit.py`, `test_stability.py` |
+
 Each requirement is mapped to one module, its source files and its tests. Module details are in
 [ROUND2_ARCHITECTURE.md](ROUND2_ARCHITECTURE.md).
 
@@ -14,9 +55,7 @@ Each requirement is mapped to one module, its source files and its tests. Module
 
 Paths are relative to the repo root. `pf/` is short for `preflight/`.
 
-**Not included:** the official Round 2 judging rubric and its weights. I found no copy in the repo; the README only
-says that safety is 20% of the score. The rows below come from the Round 2 request, `CLAUDE.md` and the audit. If you
-have the official rubric, add a column that maps its criteria to these ids.
+The rows below come from the Round 2 request and the audit, not from the judging criteria.
 
 ## A. Round 2 design requirements
 

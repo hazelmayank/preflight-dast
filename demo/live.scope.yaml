@@ -1,0 +1,28 @@
+# The shipped scope plus the two model providers, for a run with a live model:
+#   python -m demo.run_demo --llm groq        (needs GROQ_API_KEY)
+#   python -m demo.run_demo --llm anthropic   (needs ANTHROPIC_API_KEY)
+#   python -m preflight.orchestrator --config demo/config.yaml --scope demo/live.scope.yaml
+# The target side is the same as preflight/safety/scope.yaml; a test compares the two files.
+allowed_hosts:
+  - 127.0.0.1
+  - localhost
+allowed_ports:
+  - 8000
+allowed_schemes:
+  - http
+allowed_methods:
+  - GET
+  - HEAD
+  - OPTIONS
+  - POST
+  - PUT
+  - PATCH
+  - DELETE
+read_only_paths:
+  - /_version
+  - /_mail/messages
+llm_hosts:
+  - api.groq.com
+  - api.anthropic.com
+llm_ports:
+  - 443

@@ -19,7 +19,7 @@ from preflight.recon.router_dump import normalize_route
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "inventory"
 # sha256 of expected.json as first committed. Changing an expectation changes this hash, which shows up in
 # review as an edit to the ground truth rather than a quiet fix to make a test pass.
-EXPECTED_SHA256 = "dbb4fc7c1435aac638b57a069c0495cafe8f16f44524225cd81a649eb323cd81"
+EXPECTED_SHA256 = "2ea950b6e4f6d76c5426b63dbaf9b8c84af6803c54be69589f41d77a2b437871"
 
 
 def test_expected_labels_are_the_hashed_ones():
@@ -87,3 +87,22 @@ def test_fixture_routes_get_the_expected_label_reason_owner_and_recommendation(t
         assert got["recommendation"]["action"] == want["recommendation"], (key, got["recommendation"])
         if "current_version" in want:
             assert got["current_version"] == want["current_version"], key
+
+
+def test_the_report_names_the_same_owner_as_a_ticket():
+    """One route, one owner: the report used to put the service's owner first and the ticket the path rule,
+    so a payout was the bookings team's in one and the payments team's in the other."""
+    from preflight.triage.triage import ticket_owner
+
+    services = ServiceInventory.model_validate({"services": [
+        {"name": "api", "owner": "bookings-team", "environment": "local", "path_prefixes": ["/api/v1"]}]})
+    amap = ApiMap()
+    want = {"/api/v1/wallet/payouts": "payments-team", "/api/v1/auth/login": "identity-and-access",
+            "/api/v1/search": "bookings-team", "/elsewhere": "platform-engineering"}
+    for path in want:
+        amap.endpoint("POST", path).sources.add("js")
+    labels = classify(amap, {}, {}, Inputs(policy=load_inventory_policy()))
+    rows = {r["endpoint"]: r["owner"] for r in build(labels, Context(services=services))["endpoints"]}
+    for path, team in want.items():
+        assert rows[f"POST {path}"]["team"] == team
+        assert rows[f"POST {path}"] == ticket_owner(path, services)

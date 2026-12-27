@@ -37,8 +37,9 @@ anonymous reachability (from the OPTIONS and anonymous GET introspection already
 is never sent to find out); the sensitive fields it returns, classified with the shared
 `execution/sensitive_fields.yaml`; the current version it belongs to (`/api/v0/bookings/{id}` and
 `/api/v1/bookings/{id}`) and what differs (login, extra fields, checks run on one version and not the other,
-findings); the owner, from the service inventory or the ownership rules; and a rule-based recommendation
-(decommission, restrict, bring up to date, confirm with the owner, keep) with its reason.
+findings); the owner, the same one a ticket names (the ownership rules first, then the service inventory);
+and a rule-based recommendation (decommission, restrict, bring up to date, confirm with the owner, keep)
+with its reason.
 
 INV-17 runs the current version's anonymous-read rule on the old version (see `specs/invariants.md`).
 

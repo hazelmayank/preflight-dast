@@ -1,0 +1,12 @@
+# The flaws VAmPI's own README lists ("List of Vulnerabilities", commit 9d79f9d), and the check of our
+# catalogue that covers each one. Read by bench/vampi/run.py AFTER a run, never by the agent.
+# `check: null`: we have no check for it, so it counts as missed.
+- {issue: SQL injection, check: INV-12, path: /users/v1/}
+- {issue: Unauthorized password change, check: INV-07, path: /password}
+- {issue: Broken object level authorization, check: INV-02, path: /books/v1/}
+- {issue: Mass assignment, check: INV-18, path: /register}
+- {issue: Excessive data exposure through the debug endpoint, check: INV-32, path: /_debug}
+- {issue: User and password enumeration, check: INV-26, path: /login, variation: enumeration}
+- {issue: RegexDoS (denial of service), check: null, path: /email}
+- {issue: Lack of resources and rate limiting, check: INV-31, path: /login}
+- {issue: JWT authentication bypass via weak signing key, check: null, path: /me}

@@ -21,6 +21,7 @@ from preflight.recon.api_map import ApiMap
 from preflight.recon.har_parser import add_to_map, load_steps
 from preflight.recon.js_parser import add_js_to_map
 from preflight.recon.logs import add_logs_to_map, read_logs
+from preflight.recon.profile import DEFAULT_PROFILE
 from preflight.recon.router_dump import RouterDumpError, load_router_dump, normalize_route
 from target import gen_data
 from target.app import FEATURE_ROUTES, app
@@ -100,6 +101,25 @@ def test_rules_turn_the_new_kinds_into_instances(evidence, graph):
     # pay and cancel declare no prerequisite state, so nothing is guessed for them
     for key in (LIFECYCLE[3], LIFECYCLE[5]):
         assert "related_endpoints" in skipped[("INV-06", key.split(" ")[1])]
+
+
+def test_rules_do_not_propose_checks_that_can_never_reach_a_verdict(evidence, graph):
+    """INV-08 needs a clean control read, but a rule matches it on the very reads that return sensitive
+    fields to the owner, so the control always failed. Which roles are entitled to them is a person's call:
+    it is listed as skipped. INV-04 needs an amount in the request; a booking has none (INV-19 covers it)."""
+    from preflight.discovery.rules import propose_from_graph
+
+    out = propose_from_graph(graph, evidence.amap.to_dict(), [])
+    got = {c.id for c in out.accepted}
+    assert not [i for i in got if i.startswith("INV-08@")]
+    # with the team's parameters: section, only the read named there as a clean control gets the check
+    named = propose_from_graph(graph, evidence.amap.to_dict(), [], load_policy().parameters)
+    assert [c.id for c in named.accepted if c.id.startswith("INV-08@")] == [
+        "INV-08@GET /api/v1/invoices/{invoice_id}"]
+    skipped = {(s["invariant"], s["endpoint"]): s["reason"] for s in out.skipped}
+    assert "related_endpoints" in skipped[("INV-08", "/api/v1/customers/{customer_id}")]
+    assert [i for i in got if i.startswith("INV-04@")] == [f"INV-04@{LIFECYCLE[3]}"]
+    assert f"INV-19@{LIFECYCLE[2]}" in got
 
 
 def test_rules_put_the_issue7_checks_on_their_endpoints(evidence, graph):
@@ -191,7 +211,7 @@ def test_a_missing_step_makes_a_workflow_incomplete(evidence):
 # ------------------------------------------------------------------------ route associations
 def test_invariants_attach_to_the_right_endpoints(graph):
     assert targets(graph, "invariant:INV-01", "applies_to") == ["POST /api/v1/bookings/{booking_id}/refunds"]
-    assert targets(graph, "invariant:INV-04", "applies_to") == [LIFECYCLE[2], LIFECYCLE[3]]
+    assert targets(graph, "invariant:INV-04", "applies_to") == [LIFECYCLE[3]]
     assert targets(graph, "invariant:INV-05", "applies_to") == [LIFECYCLE[6]]
     assert set(targets(graph, "invariant:INV-07", "applies_to")) >= {LIFECYCLE[3], LIFECYCLE[5], LIFECYCLE[6]}
     assert targets(graph, "invariant:INV-18", "applies_to") == ["PATCH /api/v1/users/{user_id}"]
@@ -569,7 +589,8 @@ def test_the_keeper_reads_the_stored_graph_once_and_saves_what_reading_it_every_
             ("v2.0.0", ev2, True), ("v3.0.0", evidence, False), ("v3.0.0", evidence, True)]
     when = datetime(2026, 12, 21, tzinfo=UTC)
     monkeypatch.setattr(knowledge, "datetime", SimpleNamespace(now=lambda tz: when))
-    keeper = KnowledgeKeeper(SimpleNamespace(out_dir=tmp_path / "keeper", accounts=[]), client=None,
+    keeper = KnowledgeKeeper(SimpleNamespace(out_dir=tmp_path / "keeper", accounts=[],
+                                              profile=DEFAULT_PROFILE), client=None,
                              policy=policy)
     keeper.path.parent.mkdir()
     monkeypatch.setattr(keeper, "_routes", lambda version, notes: [])

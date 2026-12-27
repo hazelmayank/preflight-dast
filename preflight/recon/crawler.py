@@ -23,11 +23,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from preflight.execution.client import ApiClient, DeployPending, Inconclusive
-from preflight.execution.oracle import Account
+from preflight.execution.oracle import Account, signed_in_as
 from preflight.safety import ceiling
 
 from .api_map import ApiMap, id_shape, looks_like_id, path_params
 from .har_parser import top_level_fields
+from .profile import DEFAULT_PROFILE, TargetProfile
 
 
 @dataclass(frozen=True)
@@ -88,14 +89,15 @@ def _fill(template: str, ids: dict[str, list[str]], by_key: dict[str, list[str]]
 
 
 def crawl(client: ApiClient, accounts: list[Account], amap: ApiMap, max_requests_per_persona: int,
-          max_ids_per_template: int, resume: CrawlReport | None = None) -> CrawlReport:
+          max_ids_per_template: int, resume: CrawlReport | None = None,
+          profile: TargetProfile = DEFAULT_PROFILE) -> CrawlReport:
     """Crawl as each persona. With ``resume`` (the report of a crawl a deploy interrupted, on the same API
     map), the personas it finished are kept and the crawl carries on with the next one. When the client
     raises DeployPending, the unfinished persona is forgotten and the report so far rides on the exception
     as ``partial``."""
     report = resume or CrawlReport()
     login = next((e for e in sorted(amap.endpoints.values(), key=lambda e: e.key)
-                  if e.method == "POST" and e.path.endswith("/auth/login")), None)
+                  if e.method == "POST" and profile.is_login(e.path)), None)
     if login is None:
         report.notes.append("no login endpoint in the map; role crawl skipped")
         return report
@@ -113,7 +115,7 @@ def crawl(client: ApiClient, accounts: list[Account], amap: ApiMap, max_requests
             continue
         mark = report._mark()
         try:
-            _crawl_one(client, acct, login.path, groups, shapes, report, max_requests_per_persona,
+            _crawl_one(client, acct, profile, login.path, groups, shapes, report, max_requests_per_persona,
                        max_ids_per_template)
         except DeployPending as stop:
             report._rewind(mark)
@@ -123,23 +125,28 @@ def crawl(client: ApiClient, accounts: list[Account], amap: ApiMap, max_requests
     return report
 
 
-def _crawl_one(client: ApiClient, acct: Account, login_path: str, groups: tuple, shapes: dict,
-               report: CrawlReport, budget: int, id_limit: int) -> None:
+def _crawl_one(client: ApiClient, acct: Account, profile: TargetProfile, login_path: str, groups: tuple,
+               shapes: dict, report: CrawlReport, budget: int, id_limit: int) -> None:
     spent = 1
     try:
-        ex = client.call("POST", login_path, json={"email": acct.email, "password": acct.password},
+        ex = client.call("POST", login_path, json=profile.credentials(acct.email, acct.password),
                          label=f"crawl: login {acct.name}", actor=acct.name, purpose="discovery")
     except Inconclusive as exc:
         report.notes.append(f"{acct.name}: login refused by the gateway ({exc})")
         report.requests += spent
         return
     data = ex.json() if ex.ok else None
-    if not isinstance(data, dict) or not isinstance(data.get("token"), str):
+    token = profile.token(data)
+    if not token:
         report.notes.append(f"{acct.name}: login failed with HTTP {ex.status}")
         report.requests += spent
         return
-    token = data["token"]
-    tenant_id = str((data.get("user") or {}).get("tenant_id", ""))
+    try:
+        who = profile.who(signed_in_as(client, profile, data, token, acct.name, "discovery"))
+    except Inconclusive:
+        who = profile.who(None)
+    spent += bool(profile.identity_path)
+    tenant_id = "" if who.tenant_id is None else str(who.tenant_id)
     report.personas[acct.name] = {"role": acct.role, "tenant": acct.tenant, "tenant_id": tenant_id}
     ids: dict[str, list[str]] = {}  # shape -> ids seen in this persona's own responses
     by_key: dict[str, list[str]] = {}  # field name -> ids returned under that name
@@ -156,6 +163,7 @@ def _walk(client: ApiClient, acct: Account, token: str, tenant_id: str, reads: l
           report: CrawlReport, spent: int, budget: int, id_limit: int, ids: dict[str, list[str]],
           by_key: dict[str, list[str]], done: set[str]) -> int:
     """Call ``reads`` until nothing new is reachable or the budget is spent. Returns the requests spent."""
+    learned = {p for ep in reads for p in path_params(ep.path) if not p.endswith("_id")}
     progress = True
     while progress and spent < budget:
         progress = False
@@ -180,6 +188,8 @@ def _walk(client: ApiClient, acct: Account, token: str, tenant_id: str, reads: l
                 report.visits.append(Visit(acct.name, acct.role, tenant_id, "GET", ep.path, path, ex.status,
                                            tuple(sorted(top_level_fields(body))) if body is not None else ()))
                 for key, s in _strings(body):
+                    if key in learned and s and "/" not in s and s not in by_key.setdefault(key, []):
+                        by_key[key].append(s)
                     if looks_like_id(s):
                         if s not in ids.setdefault(id_shape(s), []):
                             ids[id_shape(s)].append(s)

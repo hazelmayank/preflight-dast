@@ -79,8 +79,8 @@ def curl_repro(ex_evidence: dict[str, Any]) -> str:
 
 
 @contextlib.contextmanager
-def _recorded(ctx: CheckContext | None) -> Iterator[list]:
-    """Record the calls made inside for the reproduction script (nothing when there is no live client)."""
+def recorded(ctx: CheckContext | None) -> Iterator[list]:
+    """Record the calls made inside (nothing when there is no live client)."""
     client = getattr(ctx, "client", None)
     if client is None or not hasattr(client, "transcript"):
         yield []
@@ -92,6 +92,17 @@ def _recorded(ctx: CheckContext | None) -> Iterator[list]:
         client.transcript = None
 
 
+def no_answer(plan: CheckPlan, log: list) -> str:
+    """Why "not violated" proves nothing in this trial, or "". A server error or a rate limit is not the app
+    enforcing the rule, so it must never read as clean or close a ticket. Three checks expect such an answer:
+    the error check looks at server errors, and a limit is the safe answer to the two login checks."""
+    for ex, *_ in log:
+        if (ex.status >= 500 and plan.check != "error_leak") or (
+                ex.status == 429 and plan.check not in ("login_hardening", "rate_limit")):
+            return f"the app answered HTTP {ex.status} ({ex.label}), which says nothing about the rule"
+    return ""
+
+
 def error_reason(exc: Exception) -> str:
     return f"check error: {type(exc).__name__}: {exc}"[:300]
 
@@ -100,13 +111,16 @@ def verify(ctx: CheckContext, plan: CheckPlan) -> Verdict:
     check = REGISTRY[plan.check]
     try:
         with plan_approval(ctx, plan, trials=REPRODUCTIONS):
-            first = check(ctx, plan, True)
+            with recorded(ctx) as log:
+                first = check(ctx, plan, True)
             if first.control_ok is False:
                 return Verdict(plan.invariant_id, "inconclusive",
                                "the normal flow did not behave correctly, so the control failed", trials=1)
+            if not first.violated and (why := no_answer(plan, log)):
+                return Verdict(plan.invariant_id, "inconclusive", why, trials=1)
             if not first.violated:
                 return Verdict(plan.invariant_id, "rejected", "the invariant held", trials=1)
-            with _recorded(ctx) as log:  # the trial without the control is the shorter one to replay
+            with recorded(ctx) as log:  # the trial without the control is the shorter one to replay
                 again: CheckResult = check(ctx, plan, False)
     except Blocked as exc:
         return Verdict(plan.invariant_id, "blocked_by_policy", str(exc))

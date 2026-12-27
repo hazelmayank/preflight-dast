@@ -45,9 +45,10 @@ def build_map(cfg: Config, client: ApiClient, inventory: InventoryKeeper | None 
         if inventory is not None:
             inventory.record_bundle(src, js, version)
     skipped: list[str] = []
-    steps = load_steps(cfg.har, skipped)
+    steps = load_steps(cfg.har, skipped, cfg.profile, cfg.roles)
     add_to_map(amap, steps)
     add_logs_to_map(amap, cfg.logs_90d)
     labels = (inventory.classify(amap) if inventory is not None
-              else classify(amap, read_logs(cfg.logs_30d), read_logs(cfg.logs_90d)))
+              else classify(amap, read_logs(cfg.logs_30d, amap.path_values),
+                            read_logs(cfg.logs_90d, amap.path_values)))
     return Recon(amap, labels, emit_openapi(amap, labels, "Inferred API"), steps, skipped)

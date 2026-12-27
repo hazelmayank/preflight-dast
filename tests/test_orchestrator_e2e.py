@@ -9,9 +9,13 @@ from pathlib import Path
 import httpx
 import pytest
 
+from preflight.discovery.invariant_schema import base_id
+from preflight.discovery.invariants import propose_invariants
 from preflight.discovery.rulebook import Rulebook
+from preflight.execution.client import Blocked, Inconclusive
 from preflight.execution.oracle import Account
-from preflight.llm import RecordedLLM
+from preflight.llm import LLMError, RecordedLLM, RulesOnly
+from preflight.orchestrator import watcher
 from preflight.orchestrator.config import Config
 from preflight.orchestrator.machine import Orchestrator
 from preflight.safety.approval import ApprovalQueue
@@ -164,6 +168,10 @@ def test_full_loop_deploy_to_auto_close(rig):
         assert [h["event"] for h in t["history"]] == resolved_by_retest(t)  # was ["opened", "resolved"]
         assert all(h["version"] in ("v1.0.0", "v1.1.0") and h["ts"] for h in t["history"])
         assert t["time_to_fix_s"] >= 0 and t["time_to_retest_s"] >= 0 and t["resolved_on_version"] == "v1.1.0"
+        # the check table agrees with the ticket, also for a check that only the retest ran again
+        check = orch.checks[t["invariant_id"]]
+        assert (check["after_fix"], check["latest"]["status"]) == ("rejected", "rejected")
+        assert check["latest"]["version"] == "v1.1.0"
     inv08 = sorted((t["cause"], t["endpoint"]) for t in tickets if t["invariant_id"] == "INV-08")
     assert inv08 == [("internal-route", "/internal/debug/config"),
                      ("role-fields", "/api/v1/bookings/{booking_id}")]
@@ -202,8 +210,10 @@ def test_full_loop_deploy_to_auto_close(rig):
                if '"agent_action"' in x]
     assert {a["data"]["action"] for a in actions} == {"propose_invariants", "propose_from_rules",
                                                       "plan_checks"}
-    llm_actions = [a for a in actions if a["data"]["action"] != "propose_from_rules"]
-    assert all(a["data"]["prompt_version"] for a in llm_actions)  # explainability: version logged
+    llm_actions = [a for a in actions if a["data"]["action"] == "propose_invariants"]
+    assert all(a["data"]["prompt_version"] and a["data"]["mode"] == "replay" for a in llm_actions)
+    # planning is code: a copy of what was confirmed, so no model or prompt is behind a plan
+    assert all(a["data"]["planner"] == "code" for a in actions if a["data"]["action"] == "plan_checks")
     rules = next(a for a in actions if a["data"]["action"] == "propose_from_rules")
     assert INV02_INVOICES in rules["data"]["accepted"]  # the rule-based instances are on the chain too
 
@@ -360,12 +370,14 @@ def test_four_deploys_new_endpoint_fix_and_regression_in_one_run(rig):
     # only the new endpoint's proposal needed a person after the first deploy
     book = [json.loads(x)["data"] for x in orch.gw.audit.path.read_text().splitlines()
             if json.loads(x)["event"] == "rulebook"]
-    # v1.0.0: 8 from the recorded LLM fixture + 47 knowledge.yaml instances. Issue 6 added 11 of them:
+    # v1.0.0: 8 from the recorded LLM fixture + 43 knowledge.yaml instances. Issue 6 added 11 of them:
     # INV-18..25 (8), INV-06 on ticket, and INV-07 (another agency) on the new coupon and rebook routes.
     # Issue 7 added 24: INV-09..15, INV-26..31 and INV-33..35 (INV-11 on 3 routes) and INV-16 on 7 id reads.
     # Issue 8 added 2: INV-17 on GET /api/v0/bookings/{booking_id} and INV-14 on the retired callback.
+    # Not proposed by rule: INV-08 (needs a person to name the paired endpoints) and INV-04 on
+    # POST /bookings (INV-19 is the price check there).
     # v1.2.0: the new documents read gets INV-02, INV-16 and INV-32 (an anonymous call, new endpoints only).
-    proposed = 55
+    proposed = 51
     assert [b["new"] for b in book] == [proposed, 0, 3, 0]
     assert [b["carried"] for b in book[1:]] == [proposed, proposed, proposed + 3]
     docs_ticket = next(t for t in orch.tickets.all() if t["invariant_id"] == DOCS)
@@ -405,6 +417,175 @@ def _reproduce(orch, ticket):
     assert subprocess.run([bash, "-n", str(script)]).returncode == 0
     res = subprocess.run([bash, str(script)], env=env, capture_output=True, text=True, timeout=60)
     assert res.returncode == 0 and "reproduced" in res.stdout, res.stdout + res.stderr
+
+
+# -- the model is optional ------------------------------------------------------------------------
+def test_the_whole_loop_works_with_no_model_at_all(rig):
+    """provider: none. The team's rules alone find every issue the replayed proposals find, on the same
+    endpoints, and nothing on screen or in the audit log calls it AI."""
+    orch, deploy, human, _ = rig
+    orch.llm = RulesOnly()
+    deploy("v1.0.0", "vulnerable", True)
+    threading.Thread(target=human, daemon=True).start()
+
+    def fix():
+        while orch.state != "MONITORING":
+            time.sleep(0.05)
+        deploy("v1.1.0", "fixed", False)
+
+    threading.Thread(target=fix, daemon=True).start()
+    stop_after(orch, 2)
+    assert orch.run() == "stopped"
+    tickets = orch.tickets.all()
+    assert sorted(base_id(t["invariant_id"]) for t in tickets) == sorted(base_id(i) for i in FIRST_TICKETS)
+    assert all(t["status"] == "Resolved" for t in tickets) and orch.sweeps == {"v1.1.0": []}
+    assert orch.rs.data["llm"]["mode"] == "rules" and orch.rs.data["llm"]["model"] == "none"
+    assert {i["source"] for i in orch.rs.data["invariants"]} == {"rules"}
+    said = [a for a in _audit(orch, "agent_action") if a["action"] == "propose_invariants"]
+    assert [(a["mode"], a["prompt_version"], a["accepted"]) for a in said] == [("rules", "none", [])] * 2
+
+
+class FakeLive:
+    """Stands in for a live model: names one check a rule also names, one no rule names and one invention."""
+    name, mode = "fake-live", "live"
+
+    def __init__(self):
+        self.asked = []
+
+    def complete_json(self, task, system, payload, schema=None):
+        self.asked.append(payload)
+        named = [("INV-01", f"POST {REFUNDS}"), ONLY_MODEL, ("INV-02", "GET /api/v1/made/up")]
+        return {"invariants": [{"id": inv, "endpoint": where, "params": [], "confidence": 0.9, "reason": "r"}
+                               for inv, where in named]}
+
+    def provenance(self, task):
+        return {"source": "live call to a test double", "model": "fake-1"}
+
+
+REFUNDS = "/api/v1/bookings/{booking_id}/refunds"
+ONLY_MODEL = ("INV-12", "GET /api/v1/bookings/{booking_id}")  # there is no text query to inject into here
+
+
+def test_a_live_model_adds_checks_beside_the_rules_and_its_answer_can_be_replayed(rig, tmp_path):
+    orch, deploy, human, _ = rig
+    orch.llm = FakeLive()
+    deploy("v1.0.0", "vulnerable", True)
+    threading.Thread(target=human, daemon=True).start()
+
+    def fix():
+        while orch.state != "MONITORING":
+            time.sleep(0.05)
+        deploy("v1.1.0", "fixed", False)
+
+    threading.Thread(target=fix, daemon=True).start()
+    stop_after(orch, 2)
+    assert orch.run() == "stopped"
+    tickets = orch.tickets.all()
+    assert sorted(base_id(t["invariant_id"]) for t in tickets) == sorted(base_id(i) for i in FIRST_TICKETS)
+    # asked once per shape of the API, not once per deploy
+    assert [p for i, p in enumerate(orch.llm.asked) if p in orch.llm.asked[:i]] == []
+    assert orch.rs.data["llm"]["mode"] == "live" and orch.rs.data["llm"]["model"] == "fake-1"
+    only = "@".join(ONLY_MODEL)
+    assert orch.rs.data["llm"]["compared"]["only_model"] == [only]
+    source = {i["id"]: (i["source"], i["low_confidence"]) for i in orch.rs.data["invariants"]}
+    assert source[f"INV-01@POST {REFUNDS}"] == ("live", False)
+    assert source[only] == ("live", True)  # no rule backs it, so it waited for its own decision
+    assert not [i for i in source if "made/up" in i]
+    assert orch.checks[only]["status"] == "inconclusive"  # a wrong idea costs a check, never a false finding
+
+    saved = json.loads((orch.cfg.out_dir / "llm" / "propose_invariants-v1.0.0.json").read_text())
+    assert saved["source"].startswith("recorded from a live call to a test double on 20")
+    (tmp_path / "rec").mkdir()
+    (tmp_path / "rec" / "propose_invariants.json").write_text(json.dumps(saved))
+    replay = RecordedLLM(tmp_path / "rec")
+    again = propose_invariants(replay, orch.recon.amap.to_dict())
+    assert {i.id for i in again.accepted} == {f"INV-01@POST {REFUNDS}", only}
+    assert set(again.sources.values()) == {"replay"}  # a replay of a live answer is still a replay
+
+
+def test_a_model_that_fails_and_a_target_that_restarts_do_not_end_the_run(rig, monkeypatch):
+    """On the second deploy the model is down, and the target does not answer for a moment while it is being
+    replaced. The run waits, keeps the earlier decisions without asking again, and closes the tickets."""
+    orch, deploy, human, _ = rig
+
+    class Flaky(RecordedLLM):
+        calls = 0
+
+        def complete_json(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls > 1:
+                raise LLMError("HTTP 529")
+            return super().complete_json(*args, **kwargs)
+
+    orch.llm = Flaky(orch.cfg.recordings_dir)
+    deploy("v1.0.0", "vulnerable", True)
+    threading.Thread(target=human, daemon=True).start()
+    down, real = threading.Event(), watcher.version
+
+    def version(client, *_):
+        if down.is_set():
+            raise Inconclusive("connection refused")
+        return real(client)
+
+    monkeypatch.setattr(watcher, "version", version)
+
+    def replace():
+        while orch.state != "MONITORING":
+            time.sleep(0.05)
+        down.set()
+        while "not answering" not in orch.rs.data["events"][-1]["msg"]:
+            time.sleep(0.02)
+        deploy("v1.1.0", "fixed", False)
+        down.clear()
+
+    threading.Thread(target=replace, daemon=True).start()
+    stop_after(orch, 2)
+    assert orch.run() == "stopped"
+    msgs = [e["msg"] for e in orch.rs.data["events"]]
+    assert any("answers again (v1.1.0)" in m for m in msgs)
+    assert any("could not be used (HTTP 529)" in m and "8 proposals from earlier" in m for m in msgs)
+    assert sorted(t["invariant_id"] for t in orch.tickets.all()) == FIRST_TICKETS
+    assert all(t["status"] == "Resolved" for t in orch.tickets.all())
+    book = _audit(orch, "rulebook")
+    assert book[1]["new"] == 0 and book[1]["carried"] == book[0]["new"]  # nobody was asked again
+    assert orch.rs.data["llm"]["mode"] == "rules" and orch.rs.data["llm"]["error"] == "HTTP 529"
+
+
+def test_waiting_for_the_target_ends_with_the_time_limit_and_never_hides_a_policy_refusal(rig, monkeypatch):
+    orch, _, _, _ = rig
+    orch.cfg.monitor_timeout_s, orch.cfg.poll_s = 0.3, 0.05
+
+    def refuse(exc):
+        def version(client, *_):
+            raise exc
+        return version
+
+    monkeypatch.setattr(watcher, "version", refuse(Inconclusive("connection refused")))
+    assert orch.run() == "timeout" and "did not answer for" in orch.rs.data["events"][-1]["msg"]
+    monkeypatch.setattr(watcher, "version", refuse(Blocked("out of scope")))
+    with pytest.raises(Blocked):
+        orch.run()
+
+
+def test_the_kill_switch_still_stops_a_run_that_waits_for_the_target(rig, monkeypatch):
+    orch, _, _, _ = rig
+    orch.cfg.monitor_timeout_s = 0
+
+    def version(client, *_):
+        orch.gw.killswitch.check()
+        raise Inconclusive("connection refused")
+
+    def press():
+        while "not answering" not in (orch.rs.data["events"] or [{"msg": ""}])[-1]["msg"]:
+            time.sleep(0.02)
+        orch.gw.killswitch.engage("test: stop", by="alice")
+        while orch.state != "PAUSED_SAFETY":
+            time.sleep(0.02)
+        orch.stop("test: done")
+
+    monkeypatch.setattr(watcher, "version", version)
+    threading.Thread(target=press, daemon=True).start()
+    assert orch.run() == "paused" and orch.state == "PAUSED_SAFETY"
 
 
 def _audit(orch, event):
@@ -527,7 +708,7 @@ def test_a_rollback_to_a_vulnerable_build_reopens_its_tickets(rig):
     assert orch.events.stats() == {"duplicates": 0, "processed": 3}
 
 
-def _wait_for(pred, what, timeout=30):
+def _wait_for(pred, what, timeout=90):  # a wait for setup, not a speed test: a busy computer may be slow
     end = time.monotonic() + timeout
     while not pred():
         assert time.monotonic() < end, f"timed out waiting for {what}"
@@ -557,7 +738,7 @@ def test_signals_without_a_new_version_banner_host_errors_and_a_route_only_traff
         _wait_for(lambda: orch.cycles >= 1 and orch.state == "MONITORING", "the first deploy")
         deploy("v1.0.0", "vulnerable", False, features=["ui_banner"])  # text only
         _wait_for(lambda: any("nothing new to test" in m for m in msgs()), "the banner to be skipped")
-        inv["dns"].append({"name": "beta.waypoint.test", "type": "A", "value": "127.0.0.1",
+        inv["dns"].append({"name": "beta.waypoint.test", "type": "A", "value": "203.0.113.25",
                            "service": "waypoint-api"})
         orch.cfg.service_inventory.write_text(yaml.safe_dump(inv))
         os.utime(orch.cfg.service_inventory, (time.time() + 5, time.time() + 5))
@@ -595,6 +776,8 @@ def test_signals_without_a_new_version_banner_host_errors_and_a_route_only_traff
     new_checks = [m for m in msgs()[i:] if m.startswith("INV-") and "normal flow" in m]
     assert new_checks and all("documents" in m for m in new_checks)
     assert any("5xx spike since the last deploy on GET /api/v1/invoices/{invoice_id}" in m for m in msgs())
+    listed = {h["host"]: h["status"] for h in json.loads((out / "inventory.json").read_text())["hosts"]}
+    assert listed["beta.waypoint.test"].startswith("found, not tested")  # also in the inventory report
     flagged = [a for a in _audit(orch, "agent_action") if a.get("action") == "new_host_flagged"]
     assert flagged == [{"action": "new_host_flagged", "hosts": ["beta.waypoint.test"], "tested": False}]
     lines = orch.gw.audit.path.read_text().splitlines()  # never contacted: only the flag names it

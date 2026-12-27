@@ -134,7 +134,7 @@ def test_every_report_field_for_the_planted_zombie_and_shadow_routes(inventory):
 
     debug = rows[DEBUG]  # S17: the shadow debug route
     assert (debug["label"], debug["recommendation"]["action"], debug["owner"]["team"]) == (
-        "shadow", "restrict", "platform-team")
+        "shadow", "restrict", "platform-sre")
     assert debug["anonymous"]["reachable"] is True
     assert {"jwt_secret", "deploy_token"} <= {f["field"] for f in debug["sensitive_fields"]}
     assert debug["current_version"] is None

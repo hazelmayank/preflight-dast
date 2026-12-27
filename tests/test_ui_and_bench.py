@@ -43,6 +43,26 @@ def test_state_and_human_actions(ui, api_map_dict):
     assert (out / "KILL").exists()
 
 
+@pytest.mark.parametrize(("origin", "host", "status"), [
+    ("http://127.0.0.1:8001", "127.0.0.1:8001", 200),
+    ("http://localhost:8001", "localhost:8001", 200),
+    ("https://evil.example", "127.0.0.1:8001", 403),  # another website in the same browser
+    ("http://127.0.0.1:8000", "127.0.0.1:8001", 403),  # a page of the target under test
+    ("http://evil.example:8001", "evil.example:8001", 403),  # a name made to point at this computer
+    ("null", "127.0.0.1:8001", 403),
+])
+def test_only_the_control_rooms_own_page_can_decide(ui, origin, host, status):
+    client, out = ui
+    queue = ApprovalQueue(out / "approvals.json")
+    rec = queue.request("refund", "POST", "http://127.0.0.1:8000/x", "fp", "agent", "t")
+    headers = {"Origin": origin, "Host": host}
+    assert client.post(f"/api/approvals/{rec['id']}/approve", json={"by": "alice"}, headers=headers
+                       ).status_code == status
+    assert queue.is_approved(rec["id"], "fp") == (status == 200)
+    client.post("/api/kill", json={"by": "alice"}, headers=headers)
+    assert (out / "KILL").exists() == (status == 200)
+
+
 def _ticket(tid, kind, *proof):
     return {"id": tid, "kind": kind,
             "evidence": {"proof": [{"method": m, "path": p} for m, p in proof], "control": []}}

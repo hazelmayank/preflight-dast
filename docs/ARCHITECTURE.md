@@ -5,22 +5,23 @@ See the diagrams in the README. Components and where they live:
 | Component | Module | Status |
 |---|---|---|
 | Target app (2 tenants, 3 roles, vulnerable/fixed deploys) | `target/` | done |
-| Ground truth (20 issues, 9 classes) | `seeds/` (defender-only) | done |
+| Ground truth (28 planted issues, 9 groups) and 12 later scenarios | `bench/ground_truth.yaml`, `bench/scenarios.yaml` (never read by the agent) | done |
 | Safety gateway, approvals, kill switch, audit | `preflight/safety/` | done |
 | Change watcher and signals | `preflight/orchestrator/watcher.py`, `signals.py`, `hooks.py`, `events.py` | done: version, bundle API calls, signed CI webhook, access-log routes, 5xx spikes, new hosts |
 | Recon + inventory + OpenAPI | `preflight/recon/`, `preflight/inventory/` | done: bundle (regex), HAR, logs |
 | Knowledge graph (roles, tenants, params, workflows, invariants, deploys) | `preflight/knowledge/`, `preflight/recon/crawler.py`, `introspect.py`, `router_dump.py` | done: see `KNOWLEDGE_GRAPH.md` |
-| Invariant proposal + validation + rulebook | `preflight/discovery/`, `preflight/llm/` | done: recorded replay |
+| Invariant proposal + validation + rulebook | `preflight/discovery/`, `preflight/llm/` | done: the team's rules alone, a recorded replay, or a live model (Groq or Anthropic) beside the rules |
+| Target profile: how another app names its login, users and records | `preflight/recon/profile.py`, `profile:` in the run config | done: run on VAmPI, see `EXTERNAL_RUNS.md` |
 | Planner (one plan per confirmed invariant) | `preflight/planning/` | done |
 | Flow replay, 35 property checks (`INV-01`–`INV-35`), verifier | `preflight/execution/` | done |
 | Triage, tickets, retest | `preflight/triage/`, `preflight/reporting/` | done |
 | Orchestrator state machine | `preflight/orchestrator/machine.py` | done |
-| Control room (7 views, ETag, tail seek, incremental DOM) | `preflight/ui/` | done |
+| Control room (9 views; the first is the brief's Figure 1 with live counts) | `preflight/ui/` | done |
 | Demo runner, benchmark scorer | `demo/`, `bench/` | done |
 
 ## Data flow
 
-`ApiMap` (recon) -> LLM proposes `InvariantCandidate`s -> validated against `CATALOGUE` and the map ->
+`ApiMap` (recon) -> the rules, and optionally a model, propose `InvariantCandidate`s -> validated against `CATALOGUE` and the map ->
 `Rulebook` (human confirms) -> `CheckPlan`s -> `Flow` replays the recorded journey to the needed state ->
 a check runs the normal flow + one variation via `ApiClient` -> `verify()` needs 2 violations and a
 passing control -> `triage()` -> `TicketStore` -> after the next deploy `retest_tickets()`.
@@ -29,7 +30,7 @@ passing control -> `triage()` -> `TicketStore` -> after the next deploy `retest_
 
 - **Verifier outcomes** (`preflight/execution/verifier.py`): `confirmed` (violated in both trials, the same
   way, with a passing control), `rejected` (the invariant held), `inconclusive` (a failed control, a trial
-  that did not repeat, a failed exchange), `blocked_by_policy` (approval denied or not decided, out of
+  that did not repeat, a failed exchange, or a server error or rate limit instead of an answer), `blocked_by_policy` (approval denied or not decided, out of
   scope, policy refused, kill switch) and `error` (a bug in the check). Only `confirmed` files a ticket.
 - **Identity** (`preflight/triage/triage.py`): one finding per independent cause (INV-08 proves two:
   `role-fields`, S15, and `internal-route`, S17). The root-cause key is `kind|owner team|cause`, where the

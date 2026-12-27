@@ -11,8 +11,9 @@ Ids are kept apart on purpose:
 - a **finding** is a verified violation of one instance (ticket ``FIND-<instance>``).
 
 ``needs_human`` lists the parameters whose meaning cannot be read from the knowledge graph (which prior
-step is required, which roles are allowed). The rule-based proposer never guesses them: an instance of
-such a check on a new endpoint is left for a person or the LLM to propose with those parameters.
+step is required, which roles are allowed, which reads to compare with a clean one). The rule-based
+proposer never guesses them: an instance of such a check on a new endpoint is left for a person or the LLM
+to propose with those parameters.
 ``tests/test_check_registry.py`` fails the build if a catalogued invariant has no check or a check
 cannot be reached from the planner.
 
@@ -157,7 +158,7 @@ _SPECS = [
         {"CHK-08.v1": "a lower-privilege role reads the same kind of resource",
          "CHK-08.v2": "related internal routes requested with no credentials"},
         "a response carries a sensitive field unmasked", ("control read", "each exposing response"),
-        "read", (), inv08_no_sensitive_exposure),
+        "read", ("related_endpoints",), inv08_no_sensitive_exposure),
     CheckSpec(
         "CHK-18", "mass_assignment", "access_control", ("INV-18",), frozenset({"PATCH", "PUT"}),
         ("a user-record path parameter", "a lowest-role account and a top-role account in one tenant"),

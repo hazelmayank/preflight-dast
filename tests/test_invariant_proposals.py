@@ -17,7 +17,7 @@ class FakeLLM:
     def __init__(self, reply):
         self.reply, self.calls = reply, []
 
-    def complete_json(self, task, system, payload, tier="small"):
+    def complete_json(self, task, system, payload, schema=None):
         self.calls.append(task)
         return self.reply
 
@@ -36,6 +36,20 @@ def test_replay_serves_all_eight_invariants_and_labels_the_source(api_map_dict):
     assert [c.id for c in p.accepted] == [f"INV-0{i}" for i in range(1, 9)]
     assert p.rejected == []
     assert "hand-authored fixture" in llm.provenance("propose_invariants")["source"]
+
+
+def test_the_demo_replays_an_unedited_live_answer_and_still_calls_it_a_replay(api_map_dict):
+    import yaml
+
+    config = yaml.safe_load((REC.parent / "config.yaml").read_text(encoding="utf-8"))
+    llm = RecordedLLM(REC.parent.parent / config["recordings_dir"])
+    said = llm.provenance("propose_invariants")
+    assert llm.mode == "replay"
+    assert said["source"].startswith("recorded from a live call to api.groq.com on 2026-")
+    assert said["model"] == "openai/gpt-oss-120b"
+    p = propose_invariants(llm, api_map_dict)
+    # what the model got wrong stays in the recording, and is refused with a reason
+    assert len(p.accepted) == 27 and len(p.rejected) == 3 and all(r["reason"] for r in p.rejected)
 
 
 def test_low_confidence_goes_to_the_human_queue(api_map_dict):
@@ -124,23 +138,36 @@ def _confirmed(api_map_dict, tmp_path):
 
 def test_one_plan_per_confirmed_invariant(api_map_dict, tmp_path):
     confirmed = _confirmed(api_map_dict, tmp_path)
-    res = plan_checks(RecordedLLM(REC), confirmed)
-    assert sorted(p.invariant_id for p in res.plans) == sorted(c.id for c in confirmed)
-    assert res.rejected == [] and res.unplanned == []
+    assert [p.invariant_id for p in plan_checks(confirmed)] == [c.id for c in confirmed]
 
 
 def test_no_invariant_no_plan(api_map_dict, tmp_path):
+    book = Rulebook(tmp_path / "r.json")
+    book.propose(propose_invariants(RecordedLLM(REC), api_map_dict))
+    assert plan_checks(book.confirmed()) == []  # proposed, not confirmed
     confirmed = _confirmed(api_map_dict, tmp_path)[:3]  # INV-04..08 are not confirmed
-    res = plan_checks(RecordedLLM(REC), confirmed)
-    assert [p.invariant_id for p in res.plans] == ["INV-01", "INV-02", "INV-03"]
-    assert len(res.rejected) == 5 and "not a confirmed invariant" in res.rejected[0]["reason"]
+    assert [p.invariant_id for p in plan_checks(confirmed)] == ["INV-01", "INV-02", "INV-03"]
 
 
-def test_plan_must_match_its_invariant(api_map_dict, tmp_path):
-    confirmed = _confirmed(api_map_dict, tmp_path)[:1]
-    plan = {"invariant_id": "INV-01", "check": "refund_bound", "method": "POST",
-            "endpoint": B + "/pay", "params": {}}
-    res = plan_checks(FakeLLM({"plans": [plan, {**plan, "endpoint": B + "/refunds"}]}), confirmed)
-    assert len(res.plans) == 1 and "must use the invariant's kind" in res.rejected[0]["reason"]
-    res2 = plan_checks(FakeLLM({"plans": []}), confirmed)
-    assert res2.unplanned == ["INV-01"]
+# -- running without a model --------------------------------------------------------------------
+def test_the_provider_can_be_none_and_is_labelled_as_rules(monkeypatch, api_map_dict):
+    from preflight.orchestrator.factory import make_llm
+
+    monkeypatch.setenv("PREFLIGHT_LLM_PROVIDER", "none")
+    llm = make_llm(cfg=None, gateway=None)  # needs no recording, no key and no gateway
+    assert llm.mode == "rules" and "no AI" in llm.name
+    assert propose_invariants(llm, api_map_dict).accepted == []
+    assert llm.provenance("propose_invariants")["model"] == "none"
+    monkeypatch.setenv("PREFLIGHT_LLM_PROVIDER", "made-up")
+    with pytest.raises(LLMError, match="unknown provider"):
+        make_llm(cfg=None, gateway=None)
+
+
+def test_every_proposal_keeps_its_source_and_a_model_cannot_claim_another(api_map_dict, tmp_path):
+    reply = {"invariants": [_good(source="rules")]}
+    llm = FakeLLM(reply)
+    llm.mode = "live"
+    book = Rulebook(tmp_path / "r.json")
+    book.propose(propose_invariants(llm, api_map_dict))
+    assert book.data()["items"]["INV-01"]["source"] == "live"
+    assert [(c.id, src, low) for c, src, low in book.proposed_by_model()] == [("INV-01", "live", False)]

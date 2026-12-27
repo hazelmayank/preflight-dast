@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .api_map import ApiMap, path_params, templatize
+from .api_map import NO_VALUES, ApiMap, PathValues, path_params, templatize
 
 
 @dataclass
@@ -59,14 +59,14 @@ def read_rows(path: Path | str) -> tuple[list[dict], int]:
     return rows, bad
 
 
-def read_logs(path: Path | str) -> dict[str, Traffic]:
+def read_logs(path: Path | str, learned: PathValues = NO_VALUES) -> dict[str, Traffic]:
     """Map ``"METHOD /templated/path"`` -> Traffic, plus example ids via ``add_logs_to_map``. Rows of our
     own requests are left out: they show that Preflight called a route, not that anyone uses it."""
     stats: dict[str, Traffic] = {}
     for row in _rows(path):
         if own_request(row):
             continue
-        key = f"{row['method']} {templatize(row['path'])}"
+        key = f"{row['method']} {templatize(row['path'], learned)}"
         t = stats.setdefault(key, Traffic(sources=set()))
         t.count += 1
         t.last_seen = max(t.last_seen, row["ts"])
@@ -81,7 +81,7 @@ def add_logs_to_map(amap: ApiMap, path: Path | str) -> None:
     for row in _rows(path):
         if own_request(row):
             continue
-        tmpl = templatize(row["path"])
+        tmpl = templatize(row["path"], amap.path_values)
         ep = amap.endpoint(row["method"], tmpl)
         ep.sources.add("logs")
         ep.statuses.add(row["status"])

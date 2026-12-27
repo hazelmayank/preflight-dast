@@ -12,10 +12,11 @@ from preflight.discovery.invariant_schema import CATALOGUE, CheckPlan, base_id
 from preflight.execution.registry import check_for
 from preflight.knowledge.graph import KnowledgeGraph
 
+_SOURCE = {"live": "live AI proposal", "replay": "replayed AI proposal", "rules": "knowledge.yaml rule"}
+
 
 def explain(version: str, amap: dict[str, Any], graph: KnowledgeGraph | None, items: dict[str, Any],
-            plans: dict[str, CheckPlan], unplanned: list[str], rule_skips: list[dict[str, str]],
-            ) -> dict[str, Any]:
+            plans: dict[str, CheckPlan], rule_skips: list[dict[str, str]]) -> dict[str, Any]:
     """``items`` is the rulebook's ``items``; ``plans`` maps instance id to its accepted plan."""
     by_place: dict[tuple[str, str, str], tuple[str, dict[str, Any]]] = {}
     for iid, item in items.items():
@@ -32,7 +33,7 @@ def explain(version: str, amap: dict[str, Any], graph: KnowledgeGraph | None, it
             check = check_for(kind).id
             iid, item = by_place.get((inv, method, path), (None, None))
             if iid is not None and item is not None and iid in plans:
-                source = ("knowledge.yaml rule" if "@" in iid else "proposal")
+                source = _SOURCE.get(item.get("source", ""), "proposal")
                 row["selected"].append({"id": iid, "check": check, "why": (
                     f"{source}, confirmed by {item['decided_by']}: {plans[iid].rationale or kind}")})
                 continue
@@ -42,7 +43,7 @@ def explain(version: str, amap: dict[str, Any], graph: KnowledgeGraph | None, it
                 why = f"rejected by {item['decided_by']}"
             elif item is not None and item["status"] == "proposed":
                 why = "proposed, not confirmed by a person"
-            elif iid is not None and iid in unplanned:
+            elif item is not None:
                 why = "confirmed, but no valid check plan was produced"
             elif (inv, method, path) in skip_reason:
                 why = skip_reason[(inv, method, path)]

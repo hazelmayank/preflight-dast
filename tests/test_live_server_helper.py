@@ -30,3 +30,8 @@ def test_a_server_that_starts_is_returned_ready():
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_a_chosen_port_is_passed_over_before_anything_listens_on_it(monkeypatch):
+    monkeypatch.setattr("random.sample", lambda ports, n: list(ports))  # both start at the same one
+    assert free_port() != free_port()

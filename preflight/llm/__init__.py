@@ -2,5 +2,6 @@
 
 from .base import LLMClient, LLMError, load_llm_config
 from .recorded import RecordedLLM
+from .rules_only import RulesOnly
 
-__all__ = ["LLMClient", "LLMError", "RecordedLLM", "load_llm_config"]
+__all__ = ["LLMClient", "LLMError", "RecordedLLM", "RulesOnly", "load_llm_config"]

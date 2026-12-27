@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from preflight.recon.har_parser import Step, created_ids
+from preflight.recon.profile import DEFAULT_PROFILE, TargetProfile
 
 from .client import ApiClient, Exchange, Inconclusive
 
@@ -55,14 +56,9 @@ def _obj(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _token(ex: Exchange) -> str:
-    token = _obj(ex.json()).get("token", "")
-    return token if isinstance(token, str) else ""
-
-
 class Flow:
-    def __init__(self, client: ApiClient, steps: list[Step]):
-        self.client, self.steps = client, steps
+    def __init__(self, client: ApiClient, steps: list[Step], profile: TargetProfile = DEFAULT_PROFILE):
+        self.client, self.steps, self.profile = client, steps, profile
         self.created = created_ids(steps)
         self._refs = [{x for x in _strings([s.body, s.path.split("/")]) if x in self.created}
                       for s in steps]
@@ -73,6 +69,9 @@ class Flow:
         self._sessions: dict[str, Exchange] = {}
         self._issued: dict[str, str] = {}  # every token a setup login got -> session e-mail
         self._login_step: dict[str, int] = {}  # session e-mail -> its recorded login step
+
+    def _token(self, ex: Exchange) -> str:
+        return self.profile.token(ex.json())
 
     # -- finding steps -------------------------------------------------------------------------
     def find(self, method: str, template: str) -> int:
@@ -85,7 +84,7 @@ class Flow:
         who = self.steps[idx].session
         for j in range(idx - 1, -1, -1):
             s = self.steps[j]
-            if s.session == who and s.path.endswith("/auth/login") and s.status == 200:
+            if s.session == who and self.profile.is_login(s.path) and s.status == 200:
                 return j
         return None
 
@@ -130,7 +129,7 @@ class Flow:
             s = self.steps[i]
             if i == target or (s.method, s.template) in skipped:
                 continue
-            if s.path.endswith("/auth/login"):
+            if self.profile.is_login(s.path):
                 self._login(run, i, purpose)
                 continue
             ex = self._send(run, i, purpose)
@@ -161,14 +160,14 @@ class Flow:
                 self._sessions.pop(who, None)
                 raise Inconclusive(f"setup step {s.method} {s.template} returned {ex.status}")
             self._sessions[who] = ex
-            self._issued[_token(ex)] = who
+            self._issued[self._token(ex)] = who
             self._login_step[who] = i
             run.reused.discard(who)
         else:
             run.reused.add(who)
         run.live[i] = ex
         self._learn(run, s.resp, ex.json())
-        run.tokens[who] = _token(ex)
+        run.tokens[who] = self._token(ex)
 
     def session_of(self, token: str) -> str | None:
         """The session (e-mail) whose setup login issued ``token``, or None for any other token."""
@@ -179,9 +178,9 @@ class Flow:
         logged in again, otherwise one fresh login."""
         who = self._issued[token]
         current = self._sessions.get(who)
-        if current is None or _token(current) == token:
+        if current is None or self._token(current) == token:
             self._login(Run(), self._login_step[who], "renew an expired setup login", fresh=True)
-        return _token(self._sessions[who])
+        return self._token(self._sessions[who])
 
     def request_for(self, run: Run, idx: int) -> Request:
         s = self.steps[idx]

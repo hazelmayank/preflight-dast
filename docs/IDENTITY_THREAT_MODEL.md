@@ -1,6 +1,6 @@
 # Identity threat model
 
-**Status: in use, rows last reviewed 2026-12-15** against commit `0e37b46`. The identity and session checks landed on `main` in `a585d37`; rows have not been re-checked against it.
+**Status:** part A is the design from 2026-12-15, with coverage updated on 2026-12-27; part B lists today's status.
 Design details are in [ROUND2_ARCHITECTURE.md](ROUND2_ARCHITECTURE.md). Module numbers such as M9 refer to it.
 
 This document covers two separate questions:
@@ -110,9 +110,8 @@ A clean result says nothing about these. Tickets and the control room must not s
 |---|---|
 | How a cookie is really stolen (malware, XSS, proxies) | The test hands the cookie to the attacker persona |
 | Phishing, SIM swap, support desk fraud | Needs real people |
-| Password guessing and credential stuffing | High volume, against our load rules. Lockout is an existing weakness (S18) with no check |
-| Whether reset tokens can be guessed | Needs many samples. Not claimed |
-| Whether reset tokens expire | The test would have to wait for the full lifetime |
+| Credential stuffing at volume | Against our load rules. INV-26 and INV-31 test lockout and rate limit with a handful of logins |
+| Whether reset tokens expire | INV-29 answers only when the app states a lifetime. Otherwise the test would have to wait for it |
 | MFA, single sign-on, refresh tokens, device binding | The target does not have them |
 | Race conditions between two resets | Would need parallel requests |
 | Cookie flags such as `HttpOnly` and `SameSite` | A possible later addition. Not a takeover by itself |
@@ -133,28 +132,27 @@ A tool that resets passwords and replays cookies must be safer than the system i
 
 ### B2. Threats and controls
 
-Status **open** means the weakness exists in the current code. Evidence is in the
-[audit](ROUND2_BASELINE_AUDIT.md) or in [section 3 of the architecture](ROUND2_ARCHITECTURE.md#3-findings-that-shaped-the-design).
+Status on 2026-12-27. The tests named here exist and run in CI.
 
-| # | Threat | Today | Control | Planned test |
-|---|---|---|---|---|
-| P1 | One persona's cookie is sent with another persona's request, so a takeover is "proven" by accident | **Open** (N1) | No shared cookies in the gateway. Each persona holds its own (M9, M3) | `test_gateway_policy.py` |
-| P2 | An encoded path avoids the approval rules | **Open** (N2) | Canonical path before every rule (M9) | `test_gateway_policy.py` |
-| P3 | The agent deploys a build with a token it found | **Open** (N3) | `/_deploy` is forbidden, with no approval option (M9) | `test_gateway_policy.py` |
-| P4 | An approval for one caller is used by another | **Open** (N4) | The caller is part of the fingerprint (M10) | `test_approval.py` |
-| P5 | An approval is used twice at the same moment | **Open**, not reachable while the run is single-threaded | Atomic claim (M10) | `test_approval.py` |
-| P6 | Agent code approves its own request | Controlled by a guard test | Guard test, plus a read-only decisions volume in Docker (M17) | `test_no_auto_approve.py`, `test_compose_policy.py` |
-| P7 | Secrets appear in tickets, the audit log or the screen | **Open** (audit section F, item 1) | One redactor with exact-value masking (F1) | `test_redaction.py` |
-| P8 | Secrets or emails are sent to the LLM | **Open** for emails | Reduced map with no example values (M7) | `test_llm_schema.py` |
-| P9 | Text in a log, bundle or field name instructs the model | Partly controlled by the catalogue | Closed list of answers, catalogue text shown to the human, human confirmation (M7) | `test_llm_live_client.py` |
-| P10 | A crash or rate limit is reported as *clean* | **Open** (N5) | 429 and 5xx are always inconclusive (M11) | `test_evidence.py` |
-| P11 | An identity request reaches a real person's address | Controlled by host scope | Subject allowlist with `.test` addresses only (M9) | `test_gateway_policy.py` |
-| P12 | A hijacked session changes a wallet or a booking | Not reachable: the target has no wallet | Forbidden rules, GET-only sessions, scenario validator (M9, M3) | `test_gateway_policy.py`, `test_ato_engine.py` |
-| P13 | The attacker persona reads the victim's inbox, which makes the proof worthless | New risk | Separate inbox keys. The graph rejects the path (M2, M3) | `test_ato_engine.py` |
-| P14 | Developers or the agent see the blind issues | Guard test for `seeds/` | Sealed manifest, separate planter, image without private folders (M16, M17) | `test_seed_isolation.py`, `test_blind_eval.py` |
-| P15 | Someone else uses the control room to approve | **Open** (audit section I) | Per-run token and `Host` check, local port only (M18) | `test_ui_executive.py` |
-| P16 | The audit log is cut or replaced | **Open** (audit section F, item 5) | Each human decision also stores the latest audit hash, in a file the agent does not write. The final hash is printed at the end of the run (M10) | `test_decisions.py` |
-| P17 | Load from discovery disturbs the target | Rate limit and backoff | Probe budget of 60, safe methods only (M4) | `test_discovery_prober.py` |
+| # | Threat | Status | Test |
+|---|---|---|---|
+| P1 | One persona's cookie is sent with another persona's request, so a takeover is "proven" by accident | Closed: the gateway stores no cookie | `test_gateway_hardening.py` |
+| P2 | An encoded path avoids the approval rules | Closed: one canonical path is checked, approved and sent | `test_gateway_hardening.py` |
+| P3 | The agent deploys a build with a token it found | Closed: `/_deploy` is refused in every spelling, with no approval option | `test_ceiling.py` |
+| P4 | An approval for one caller is used by another | Closed: the caller's credential is part of the fingerprint | `test_approval.py` |
+| P5 | An approval is used twice at the same moment | Closed: checked and spent in one locked step | `test_approval.py` |
+| P6 | Agent code approves its own request | Controlled by a guard test that fails the build | `test_no_auto_approve.py` |
+| P7 | Secrets appear in tickets, the audit log or the screen | Closed: one redactor that also masks exact learned values | `test_redaction.py`, `test_vault.py` |
+| P8 | Secrets or e-mails are sent to the LLM | Closed: the question holds endpoint, field and parameter names only | `test_live_llm.py`, `test_data_minimisation.py` |
+| P9 | Text in a log, bundle or field name instructs the model | Controlled: closed list of answers, and a person confirms what only the model named | `test_live_llm.py`, `test_invariant_proposals.py` |
+| P10 | A crash, a server error or a rate limit is reported as *clean* | Closed: each is inconclusive or an error, never clean, and never closes a ticket | `test_stability.py`, `test_finding_quality.py` |
+| P11 | An identity request reaches a real person's address | Controlled: the scope is the local target only, whose mailbox is synthetic; every address ends in `.test` | `test_gateway.py`, `test_vault.py` |
+| P12 | A hijacked session changes a wallet or a booking | Controlled: payouts, payments and refunds need a named human, and an approval names its persona | `test_plan_scope.py`, `test_plan_approval.py` |
+| P13 | The attacker persona reads the victim's inbox, which makes the proof worthless | Controlled: each persona has its own mailbox key | `test_identity_target.py`, `test_identity_checks.py` |
+| P14 | Developers or the agent see the ground truth | Controlled for the agent by a guard test. Our own list was written by the team, so our score is not blind | `test_seed_isolation.py` |
+| P15 | Someone else uses the control room to approve | Partly closed: it listens on this computer only, and a decision sent from another website or from the target's own pages is refused. There is no login: a person at this computer can type any name | `test_ui_and_bench.py` |
+| P16 | The audit log is cut or replaced | Partly closed: an edit, a cut or a replaced log is detected. Someone who rewrites both the log and its head file while no run is active is not | `test_audit.py`, `test_stability.py` |
+| P17 | Load from discovery disturbs the target | Controlled: rate limit, backoff and at most 24 probe reads | `test_inventory_discovery.py`, `test_adaptive_rate.py` |
 
 ### B3. Rules for identity tests
 

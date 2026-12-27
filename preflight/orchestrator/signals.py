@@ -14,7 +14,7 @@ from typing import Any
 
 from preflight.knowledge.graph import KnowledgeGraph
 from preflight.knowledge.inventory import ServiceInventory
-from preflight.recon.api_map import ApiMap, templatize
+from preflight.recon.api_map import NO_VALUES, ApiMap, PathValues, templatize
 from preflight.recon.js_parser import add_js_to_map
 
 MAX_READ = 4 * 1024 * 1024  # bytes read per look at a log, so a burst cannot stall the loop
@@ -66,8 +66,8 @@ class LogTail:
         return rows
 
 
-def _key(row: dict[str, Any]) -> str:
-    return f"{row['method'].upper()} {templatize(row['path'])}"
+def _key(row: dict[str, Any], learned: PathValues) -> str:
+    return f"{row['method'].upper()} {templatize(row['path'], learned)}"
 
 
 def known_endpoints(graph: KnowledgeGraph | None) -> set[str] | None:
@@ -78,14 +78,16 @@ def known_endpoints(graph: KnowledgeGraph | None) -> set[str] | None:
             if v.get("present", True)}
 
 
-def new_routes(rows: list[dict[str, Any]], known: set[str]) -> list[str]:
+def new_routes(rows: list[dict[str, Any]], known: set[str], learned: PathValues = NO_VALUES) -> list[str]:
     """Templated routes in traffic that the last inventory does not have."""
-    return sorted({_key(r) for r in rows} - known)
+    return sorted({_key(r, learned) for r in rows} - known)
 
 
-def error_spikes(rows: list[dict[str, Any]], threshold: int = SPIKE) -> list[str]:
+def error_spikes(rows: list[dict[str, Any]], threshold: int = SPIKE,
+                 learned: PathValues = NO_VALUES) -> list[str]:
     """Endpoints with at least ``threshold`` 5xx responses in ``rows``."""
-    counts = Counter(_key(r) for r in rows if isinstance(r.get("status"), int) and r["status"] >= 500)
+    counts = Counter(_key(r, learned) for r in rows
+                     if isinstance(r.get("status"), int) and r["status"] >= 500)
     return sorted(k for k, n in counts.items() if n >= threshold)
 
 

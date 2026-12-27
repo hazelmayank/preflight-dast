@@ -11,18 +11,23 @@ import argparse
 import signal
 import sys
 
+from preflight.llm import LLMError
+
 from .config import ConfigError
-from .factory import build
+from .factory import SCOPE, build
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m preflight.orchestrator",
                                      description="Watch every deploy until stopped.")
     parser.add_argument("--config", default="demo/config.yaml", help="run config (default: %(default)s)")
+    parser.add_argument("--scope", default=SCOPE,
+                        help="scope file; demo/live.scope.yaml also allows the model provider (default: "
+                             "preflight/safety/scope.yaml)")
     args = parser.parse_args(argv)  # a bad command line exits 2 with a usage message
     try:
-        orch = build(args.config)
-    except ConfigError as exc:
+        orch = build(args.config, args.scope)
+    except (ConfigError, LLMError) as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
     # A service manager stops with SIGTERM: end at the next safe point so the checkpoint is written.

@@ -27,9 +27,9 @@ read_only_paths:
   - /_mail/messages
 
 # LLM channel (separate from the target scope). Empty = LLM calls are refused.
-# Its ceiling is https POST to api.anthropic.com:443/v1/messages and nothing else.
-# To use the Anthropic provider, add api.anthropic.com here BEFORE starting a run.
-# Prompts then contain the inferred API map of the synthetic target.
+# Its ceiling is https POST to one pinned path on each of two providers, api.anthropic.com and api.groq.com,
+# and nothing else. For a run with a live model, leave this file alone and start with
+# `--scope demo/live.scope.yaml`. Prompts then contain the inferred API map of the synthetic target.
 llm_hosts: []
 llm_ports:
   - 443

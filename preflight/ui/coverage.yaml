@@ -1,0 +1,26 @@
+# The eight vulnerability classes of the problem statement, in its order, and what Preflight does NOT test in
+# each. The checks themselves come from the registry; this file only holds words. Shown in the coverage view.
+access_control:
+  title: Access control
+  not_covered: ["records that no recorded journey, log or crawl ever showed an id for"]
+business_logic:
+  title: Business logic
+  not_covered: [slow abuse spread over many days or accounts, currency and rounding tricks]
+auth_session:
+  title: Authentication and sessions
+  not_covered: [how a session gets stolen (the theft is simulated with our own test user), CSRF, single sign-on]
+injection:
+  title: Injection
+  not_covered: [NoSQL injection, operating-system command injection, header injection]
+api_hygiene:
+  title: API hygiene
+  not_covered: [rate limits on endpoints other than login]
+data_exposure:
+  title: Data exposure
+  not_covered: [card data (the test app holds none), the target's own log files]
+server_side:
+  title: Server-side risks
+  not_covered: [server-side requests that leave no trace in the response]
+zombie_api:
+  title: Zombie and shadow APIs
+  not_covered: [hosts outside the scope file (listed for a person, never tested)]

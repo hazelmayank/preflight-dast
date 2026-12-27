@@ -16,6 +16,7 @@ from .base import LLMError
 
 class RecordedLLM:
     name = "recorded-replay"
+    mode = "replay"
 
     def __init__(self, directory: Path | str):
         self._dir = Path(directory)
@@ -30,8 +31,8 @@ class RecordedLLM:
             raise LLMError(f"recording {path.name} must contain a 'response' object")
         return data
 
-    def complete_json(self, task: str, system: str, payload: dict[str, Any], tier: str = "small",
-                      ) -> dict[str, Any]:
+    def complete_json(self, task: str, system: str, payload: dict[str, Any],
+                      schema: dict[str, Any] | None = None) -> dict[str, Any]:
         return self._load(task)["response"]
 
     def provenance(self, task: str) -> dict[str, str]:

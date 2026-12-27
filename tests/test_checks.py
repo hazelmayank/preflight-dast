@@ -109,7 +109,7 @@ def harness(live, api_map_dict, tmp_path):
     book.propose(propose_invariants(llm, api_map_dict))
     book.confirm_invariants("alice")
     book.confirm_low_confidence("INV-08", "alice")
-    plans = {p.invariant_id: p for p in plan_checks(llm, book.confirmed()).plans}
+    plans = {p.invariant_id: p for p in plan_checks(book.confirmed())}
     plans.update({inv: CheckPlan(invariant_id=inv, check=k, method=m, endpoint=e, params=prm)
                   for inv, (k, m, e, prm, _) in RULE_PLANS.items()})
     yield base, ctx, plans, gw

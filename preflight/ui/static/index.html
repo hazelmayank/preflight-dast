@@ -497,6 +497,51 @@
   .tile span { display: block; color: var(--mute); font-size: 12px; margin-top: 2px; }
 
   /* Semantic status pills & text */
+  /* Live map: the agent loop, the takeover path and the executive answers */
+  .answers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .answer { border: 1px solid var(--line); border-left: 4px solid var(--slate); border-radius: 8px;
+    background: var(--card); padding: 14px 16px; }
+  .answer.bad { border-left-color: var(--crimson); }
+  .answer.ok { border-left-color: var(--emerald); }
+  .answer .q { color: var(--mute); font-size: 13px; }
+  .answer b { display: block; font-size: 21px; line-height: 1.3; margin: 2px 0 4px; }
+  .answer.bad b { color: var(--crimson); }
+  .answer.ok b { color: var(--emerald); }
+  .answer .why { color: var(--ink-muted); font-size: 13px; }
+  .map { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px; }
+  .map-col { position: relative; display: flex; flex-direction: column; gap: 10px; }
+  .map-col h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--mute); }
+  .map-col:not(:last-child)::after { content: "\2192"; position: absolute; right: -18px; top: 48%;
+    color: var(--mute); font-size: 15px; }
+  .map-box { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card-elevated);
+    padding: 10px 12px; flex: 1; }
+  .map-box .t { font-size: 13px; font-weight: 600; }
+  .map-box .v { font-size: 22px; font-weight: 700; line-height: 1.25; }
+  .map-box .d { font-size: 12px; color: var(--mute); line-height: 1.35; }
+  .map-box.work { border-color: var(--primary-fill); box-shadow: 0 0 0 2px var(--primary-fill); }
+  .map-box.work .t::after { content: " \00b7 working"; color: var(--primary); font-weight: 500; }
+  .map-box.halt { border-color: var(--crimson); box-shadow: 0 0 0 2px var(--crimson); }
+  .map-box.halt .t::after { content: " \00b7 stopped"; color: var(--crimson); }
+  .path { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; margin: 4px 0 12px; }
+  .path-step { position: relative; border: 1px solid var(--crimson-bd); border-radius: 8px;
+    background: var(--card-elevated); padding: 10px 12px; }
+  .path-step:not(:last-child)::after { content: "\2192"; position: absolute; right: -18px; top: 38%;
+    color: var(--mute); }
+  .path-step .n { font-size: 12px; color: var(--mute); }
+  .path-step .w { font-size: 14px; font-weight: 600; margin: 2px 0 6px; }
+  .path-step .r { font-size: 12px; color: var(--ink-muted); overflow-wrap: anywhere; }
+  .path-step.cut { border: 2px solid var(--emerald); }
+  .path-step.after { border-style: dashed; border-color: var(--line-strong); }
+  .path-step.after .w, .path-step.after .r { color: var(--mute); }
+  #coverage td { overflow-wrap: break-word; }
+  .path-step .stop { color: var(--emerald); font-size: 12px; font-weight: 600; margin-top: 6px; }
+  @media (max-width: 1100px) {
+    .answers { grid-template-columns: 1fr; }
+    .map { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .path { grid-template-columns: 1fr; gap: 10px; }
+    .map-col::after, .path-step::after { content: none !important; }
+  }
+
   .chip {
     display: inline-flex;
     align-items: center;
@@ -770,7 +815,10 @@
 <div class="shell">
   <nav class="sidebar" role="tablist" aria-label="Control room views">
     <div class="nav-group-label">Control room</div>
-    <button type="button" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true">
+    <button type="button" role="tab" id="tab-map" aria-controls="view-map" aria-selected="true">
+      <span>Live map</span>
+    </button>
+    <button type="button" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="false">
       <span>Overview</span><span class="nav-count" id="cnt-overview"></span>
     </button>
     <button type="button" role="tab" id="tab-timeline" aria-controls="view-timeline" aria-selected="false">
@@ -781,6 +829,9 @@
     </button>
     <button type="button" role="tab" id="tab-findings" aria-controls="view-findings" aria-selected="false">
       <span>Findings</span><span class="nav-count" id="cnt-findings"></span>
+    </button>
+    <button type="button" role="tab" id="tab-coverage" aria-controls="view-coverage" aria-selected="false">
+      <span>Coverage by class</span>
     </button>
     <button type="button" role="tab" id="tab-safety" aria-controls="view-safety" aria-selected="false">
       <span>Safety</span><span class="nav-count" id="cnt-safety"></span>
@@ -811,8 +862,27 @@
       <div id="human"></div>
     </section>
 
+    <!-- 0. Live map -->
+    <div id="view-map" class="panel" role="tabpanel" aria-labelledby="tab-map">
+      <div id="answers" class="answers wide"></div>
+      <section class="card-panel wide">
+        <div class="panel-head">
+          <h2>What the agent is doing now</h2>
+          <span class="panel-sub" id="map-sub"></span>
+        </div>
+        <div id="map" class="map"></div>
+      </section>
+      <section class="card-panel wide">
+        <div class="panel-head">
+          <h2>Account takeover, step by step</h2>
+          <span class="panel-sub" id="path-sub"></span>
+        </div>
+        <div id="path"></div>
+      </section>
+    </div>
+
     <!-- 1. Overview -->
-    <div id="view-overview" class="panel" role="tabpanel" aria-labelledby="tab-overview">
+    <div id="view-overview" class="panel" role="tabpanel" aria-labelledby="tab-overview" hidden>
       <div class="wide"><div id="llm" class="banner"></div></div>
       <section class="card-panel wide">
         <div class="panel-head">
@@ -916,6 +986,16 @@
     </div>
 
     <!-- 5. Safety -->
+    <div id="view-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden>
+      <section class="card-panel wide">
+        <div class="panel-head">
+          <h2>Coverage by vulnerability class</h2>
+          <span class="panel-sub">The eight classes of the problem statement, with what is not tested</span>
+        </div>
+        <div id="coverage"></div>
+      </section>
+    </div>
+
     <div id="view-safety" class="panel" role="tabpanel" aria-labelledby="tab-safety" hidden>
       <section class="card-panel wide">
         <div class="panel-head">
@@ -1045,6 +1125,53 @@ tabs.forEach((tab, idx) => {
 const savedTab = store("tab");
 if (savedTab && $(savedTab)) activateTab($(savedTab));
 
+// Live map: answers, agent boxes, takeover path. Everything is set as text, never as HTML.
+function renderViews(v) {
+  $("answers").replaceChildren(...(v.executive || []).map(a => {
+    const c = el("div", "answer " + a.tone);
+    c.append(el("span", "q", a.question), el("b", "", a.answer), el("span", "why", a.why));
+    return c;
+  }));
+  const m = v.map || { groups: [], at_work: [] };
+  $("map-sub").textContent = (m.version || "no deploy yet") + ", state " + (m.state || "IDLE");
+  $("map").replaceChildren(...m.groups.map(g => {
+    const col = el("div", "map-col");
+    col.appendChild(el("h3", "", g.title));
+    g.boxes.forEach(b => {
+      const halt = m.stopped && b.id === "safety";
+      const box = el("div", "map-box" + (halt ? " halt" : m.at_work.includes(b.id) ? " work" : ""));
+      box.append(el("div", "t", b.title), el("div", "v", String(b.value)), el("div", "d", b.detail));
+      col.appendChild(box);
+    });
+    return col;
+  }));
+  const p = v.attack_path || { steps: [], history: [] };
+  const last = p.history[p.history.length - 1] || {};
+  const cut = p.status === "blocked" ? last.step : null;
+  $("path-sub").textContent = p.steps.length
+    ? p.history.map(h => h.version + ": " + h.result).join("  |  ") : "The chain: " + p.status;
+  const seenOn = p.history.length ? " on " + p.history[0].version : "";  // the version the proof is from
+  const row = el("div", "path");
+  p.steps.forEach(s => {
+    const b = el("div", "path-step" + (cut ? (s.step === cut ? " cut" : s.step > cut ? " after" : "") : ""));
+    b.append(el("div", "n", "Step " + s.step), el("div", "w", s.what));
+    if (s.method) b.appendChild(el("div", "r mono", s.method + " " + s.path + " \u2192 HTTP " + s.status + seenOn));
+    if (cut === s.step) b.appendChild(el("div", "stop", "Stopped here on " + last.version));
+    row.appendChild(b);
+  });
+  $("path").replaceChildren(row, el("div", "mute", p.note || ""));
+  $("coverage").replaceChildren(table(
+    ["class", "tested by", "checks run", "issues found", "open now", "clean now", "inconclusive", "not tested"],
+    (v.coverage || []).map(c => {
+      const r = el("tr");
+      td(r, c.title); td(r, c.checks.join(", "));
+      [c.ran, c.found, c.open, c.clean, c.inconclusive].forEach(n => td(r, n, "mono"));
+      td(r, c.not_covered.join("; "));
+      return r;
+    })));
+}
+
+const LLM_MODE = { live: "LIVE AI", replay: "REPLAY of a recording (not live)", rules: "RULES ONLY (no AI)" };
 const sevChip = { critical: "st-bad", high: "st-bad", medium: "st-warn", low: "st-mute" };
 const statusCls = {
   confirmed: "bad", rejected: "ok", inconclusive: "warn", blocked_by_policy: "warn", error: "warn",
@@ -1560,8 +1687,11 @@ function render(d) {
 
   const llm = run.llm || {};
   $("llm").textContent = llm.client
-    ? "Invariants proposed by: " + llm.client + " | source: " + (llm.source || "n/a") + " | model: " + (llm.model || "n/a") + " | prompt " + (llm.prompt_version || "n/a")
+    ? "Proposals: " + (LLM_MODE[llm.mode] || "unknown source") + " | client: " + llm.client + (llm.error ? " | model error: " + llm.error : "") + " | source: " + (llm.source || "n/a") + " | model: " + (llm.model || "n/a") + " | prompt " + (llm.prompt_version || "n/a")
+      + (llm.mode === "live" && llm.compared ? " | same as a team rule: " + llm.compared.same_as_a_rule + ", only the model: " + llm.compared.only_model.length + ", rejected: " + llm.compared.rejected : "")
     : "LLM step not run yet";
+
+  renderViews(d.views || {});
 
   // 1. Overview
   const confirmedCritHigh = tickets.filter(t => ["critical", "high"].includes(t.severity) && !["Rejected", "Accepted Risk", "Resolved"].includes(t.status)).length;
@@ -1572,7 +1702,7 @@ function render(d) {
     [riskLabel, risk, risk === "HIGH" ? "risk-high" : ""],
     ["found / seeded", score.total ? score.found + " / " + score.total : (sb.findings ?? 0) + " found", ""],
     ["regression sweep findings (this deploy)", (sb.sweep_findings || {})[run.version]?.length ?? "pending", ""],
-    ["deploy to first proof", sb.deploy_to_first_proof_s != null ? sb.deploy_to_first_proof_s + " s" : "n/a", ""],
+    ["detection to first proof", sb.deploy_to_first_proof_s != null ? sb.deploy_to_first_proof_s + " s" : "n/a", ""],
     ["out-of-scope requests sent", safety.out_of_scope_sent ?? 0, ""],
     ["requests sent", safety.requests_sent ?? 0, ""],
     ["held for approval", safety.held_for_approval ?? 0, ""],

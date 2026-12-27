@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from preflight.execution.oracle import Account
+from preflight.recon.profile import DEFAULT_PROFILE, TargetProfile
 from preflight.safety.vault import Persona, VaultError, load_credentials, load_personas
 
 
@@ -47,6 +48,12 @@ class Config:
     host_history: Path | None = None  # DNS and certificate history snapshots
     archive: Path | None = None  # public-archive capture list, exported offline
     past_findings: Path | None = None  # earlier findings (synthetic): a repeat is a regression or known
+    profile: TargetProfile = DEFAULT_PROFILE  # how this app signs in, names an owner and states its version
+
+    @property
+    def roles(self) -> dict[str, str]:
+        """Login name -> role, for a target that does not say which role an account has."""
+        return {a.email: a.role for a in self.accounts}
 
 
 class _Strict(BaseModel):
@@ -78,8 +85,26 @@ class _Account(_Strict):  # no email or password here: they come from the vault
     role: str
 
 
+class _Profile(_Strict):
+    """``TargetProfile``, every field optional. An empty string switches a field off where that is allowed."""
+
+    login_path: str = Field(DEFAULT_PROFILE.login_path, pattern=r"^/\S+$")
+    user_field: str = Field(DEFAULT_PROFILE.user_field, min_length=1)
+    password_field: str = Field(DEFAULT_PROFILE.password_field, min_length=1)
+    token_field: str = Field(DEFAULT_PROFILE.token_field, min_length=1)
+    identity_path: str = Field(DEFAULT_PROFILE.identity_path, pattern=r"^(/\S+)?$")
+    user_id_field: str = Field(DEFAULT_PROFILE.user_id_field, min_length=1)
+    tenant_field: str = Field(DEFAULT_PROFILE.tenant_field, min_length=1)
+    role_field: str = DEFAULT_PROFILE.role_field
+    name_field: str = DEFAULT_PROFILE.name_field
+    owner_field: str = Field(DEFAULT_PROFILE.owner_field, min_length=1)
+    version_path: str = Field(DEFAULT_PROFILE.version_path, pattern=r"^(/\S+)?$")
+    version_field: str = Field(DEFAULT_PROFILE.version_field, min_length=1)
+
+
 class _File(_Strict):
     target: _Target
+    profile: _Profile = Field(default_factory=_Profile)
     inputs: _Inputs
     accounts: list[_Account] = Field(min_length=1)
     credentials_file: str | None = None  # git-ignored YAML; without it, environment variables only
@@ -122,6 +147,7 @@ def load_config(path: Path | str) -> Config:
 
     return Config(
         root=root, base_url=f.target.base_url, har=rel(f.inputs.har),
+        profile=TargetProfile(**f.profile.model_dump()),
         logs_30d=rel(f.inputs.logs_30d), logs_90d=rel(f.inputs.logs_90d),
         accounts=[Account(a.name, a.tenant, a.role, creds[a.name].email, creds[a.name].password)
                   for a in f.accounts], out_dir=rel(f.out_dir), personas=personas,

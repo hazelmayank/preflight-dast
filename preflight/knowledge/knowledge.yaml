@@ -44,14 +44,14 @@ applicability:
   INV-01:
     - {steps: [booking_lifecycle.refund]}
   INV-02:
-    - {methods: [GET], path_param: true, response_fields_any: [tenant_id]}
+    - {methods: [GET], path_param: true, names_owner: true}
     # a booking's sub-resources belong to the booking's tenant, even before any response was seen
     - {methods: [GET], path_param: true, path: '^/api/v\d+/bookings/\{[a-z_]+\}/[a-z_]+$'}
   INV-03:
     - {role_split: true}
     - {path: '/admin/'}
   INV-04:
-    - {steps: [booking_lifecycle.book, booking_lifecycle.pay]}
+    - {steps: [booking_lifecycle.pay]}   # a booking request carries no amount; INV-19 covers its price
   INV-05:
     - {steps: [booking_lifecycle.refund]}
   INV-06:
@@ -60,6 +60,7 @@ applicability:
   INV-07:
     - {methods: [POST, PUT, PATCH, DELETE], path_param: true, path: '/bookings/'}
   INV-08:
+    - {methods: [GET], path: '/invoices/\{[a-z_]+\}$'}   # the clean control read, see parameters: below
     - methods: [GET]
       response_fields_any: [passport_no, dob, supplier_cost, internal_margin, password, secret, api_key,
                             jwt_secret, deploy_token, supplier_webhook_key]
@@ -101,7 +102,7 @@ applicability:
   INV-17:
     - {methods: [GET], newer_version: true}
   INV-26:
-    - {methods: [POST], path: '/auth/login$'}
+    - {methods: [POST], path: '/login$'}
   INV-27:
     - {steps: [email_change.step_up]}
   INV-28:
@@ -111,7 +112,7 @@ applicability:
   INV-30:
     - {steps: [email_change.change]}
   INV-31:
-    - {methods: [POST], path: '/auth/login$'}
+    - {methods: [POST], path: '/login$'}
   # proposed only for endpoints a later deploy added (preflight/discovery/rules.py NEW_ENDPOINTS_ONLY)
   INV-32:
     - {methods: [GET]}
@@ -121,3 +122,12 @@ applicability:
     - {methods: [GET], path: '/partner/'}
   INV-35:
     - {methods: [POST], path: '/(templates?/)?preview$'}
+
+# Parameters a check needs that traffic cannot show, written down by the team so nothing is guessed. A rule
+# applies where its path matches; related_paths are looked up in the inferred map. No match, no check.
+parameters:
+  INV-03:
+    - {path: '/admin/', allowed_roles: [admin], tenant_param: tenant_id}
+  INV-08:   # an invoice shows only permitted fields, so it is the control for these reads
+    - path: '/invoices/\{[a-z_]+\}$'
+      related_paths: ['^/api/v[1-9]\d*/bookings/\{[a-z_]+\}$', '^/internal/debug/']

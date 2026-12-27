@@ -6,7 +6,7 @@ inputs:
   logs_30d: target/data/access_30d.jsonl
   logs_90d: target/data/access_90d.jsonl
   routes: target/data/routes.json                    # router dump published with the deploy (optional)
-  service_inventory: target/service_inventory.yaml   # synthetic DNS / certificate / services (optional)
+  service_inventory: target/data/service_inventory.yaml   # synthetic DNS / certificates (optional); a working copy
   # API inventory inputs (optional; synthetic fixtures, never real telemetry)
   log_export: target/data/access_logs.export.json    # window, sampling and paths the log export covers
   documented_spec: target/fixtures/documented_openapi.yaml   # an OpenAPI document given as input
@@ -15,7 +15,7 @@ inputs:
   archive: target/fixtures/archive_captures.json             # public-archive capture list, exported offline
   past_findings: target/fixtures/past_findings.yaml          # earlier findings: repeats are regressions or known
 out_dir: out
-recordings_dir: demo/recordings
+recordings_dir: demo/recordings/live
 approval_wait_seconds: 120
 confirm_wait_seconds: 120
 poll_seconds: 1

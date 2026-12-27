@@ -1,0 +1,246 @@
+{
+ "source": "recorded from a live call to api.groq.com on 2026-12-27",
+ "model": "openai/gpt-oss-120b",
+ "prompt_version": "invariants-v2",
+ "response": {
+  "invariants": [
+   {
+    "id": "INV-03",
+    "endpoint": "GET /api/v1/admin/tenants/{tenant_id}/users",
+    "params": [
+     {
+      "name": "allowed_roles",
+      "values": [
+       "admin"
+      ]
+     },
+     {
+      "name": "tenant_param",
+      "values": [
+       "tenant_id"
+      ]
+     }
+    ],
+    "confidence": 0.9,
+    "reason": "admin role only, tenant path param"
+   },
+   {
+    "id": "INV-08",
+    "endpoint": "GET /api/v1/bookings/{booking_id}",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "returns many potentially sensitive fields"
+   },
+   {
+    "id": "INV-06",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/pay",
+    "params": [
+     {
+      "name": "related_endpoints",
+      "values": [
+       "POST /api/v1/bookings"
+      ]
+     }
+    ],
+    "confidence": 0.6,
+    "reason": "requires prior booking creation"
+   },
+   {
+    "id": "INV-05",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/refunds",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "refund once per paid booking"
+   },
+   {
+    "id": "INV-01",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/refunds",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "refund amount must not exceed paid amount"
+   },
+   {
+    "id": "INV-04",
+    "endpoint": "POST /api/v1/bookings",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "charged amount equals quoted price"
+   },
+   {
+    "id": "INV-07",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/cancel",
+    "params": [
+     {
+      "name": "allowed_roles",
+      "values": [
+       "admin"
+      ]
+     }
+    ],
+    "confidence": 0.7,
+    "reason": "only agency admin may cancel"
+   },
+   {
+    "id": "INV-09",
+    "endpoint": "POST /api/v1/auth/password-reset/confirm",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "token works once for its own account"
+   },
+   {
+    "id": "INV-10",
+    "endpoint": "PATCH /api/v1/agency/profile/email",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "email change needs fresh proof"
+   },
+   {
+    "id": "INV-11",
+    "endpoint": "POST /api/v1/auth/logout",
+    "params": [],
+    "confidence": 0.9,
+    "reason": "logout ends old sessions"
+   },
+   {
+    "id": "INV-12",
+    "endpoint": "GET /api/v1/search",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "query parameter treated as data"
+   },
+   {
+    "id": "INV-13",
+    "endpoint": "POST /api/v1/suppliers/test-connection",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "server does not fetch client\u2011provided URL"
+   },
+   {
+    "id": "INV-14",
+    "endpoint": "POST /webhooks/supplier",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "callback changes booking only with signature"
+   },
+   {
+    "id": "INV-15",
+    "endpoint": "POST /api/v1/customers/{customer_id}/documents",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "upload type validated, stored in safe folder"
+   },
+   {
+    "id": "INV-17",
+    "endpoint": "GET /api/v0/bookings/{booking_id}",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "old version mirrors new version restrictions"
+   },
+   {
+    "id": "INV-18",
+    "endpoint": "PATCH /api/v1/users/{user_id}",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "cannot raise own role"
+   },
+   {
+    "id": "INV-19",
+    "endpoint": "POST /api/v1/bookings",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "stored price equals server quote"
+   },
+   {
+    "id": "INV-21",
+    "endpoint": "POST /api/v1/holds",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "zero/negative quantity rejected before pricing"
+   },
+   {
+    "id": "INV-22",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/coupon",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "discount code applied only once"
+   },
+   {
+    "id": "INV-23",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/rebook",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "payment held by single booking"
+   },
+   {
+    "id": "INV-24",
+    "endpoint": "POST /api/v1/wallet/payouts",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "payout never drops balance below zero"
+   },
+   {
+    "id": "INV-25",
+    "endpoint": "POST /api/v1/bookings/{booking_id}/refunds",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "duplicate refunds rejected"
+   },
+   {
+    "id": "INV-26",
+    "endpoint": "POST /api/v1/auth/login",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "login hides accounts, locks after failures"
+   },
+   {
+    "id": "INV-27",
+    "endpoint": "POST /api/v1/auth/step-up",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "step\u2011up issues new session id"
+   },
+   {
+    "id": "INV-28",
+    "endpoint": "POST /api/v1/auth/password-reset/request",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "reset token not guessable"
+   },
+   {
+    "id": "INV-29",
+    "endpoint": "POST /api/v1/auth/password-reset/request",
+    "params": [],
+    "confidence": 0.7,
+    "reason": "reset token expires"
+   },
+   {
+    "id": "INV-30",
+    "endpoint": "POST /api/v1/me/password",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "no identity chain hands account away"
+   },
+   {
+    "id": "INV-31",
+    "endpoint": "POST /api/v1/auth/login",
+    "params": [],
+    "confidence": 0.6,
+    "reason": "login rate limited with notice"
+   },
+   {
+    "id": "INV-32",
+    "endpoint": "GET /api/v1/me",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "requires signed\u2011in session"
+   },
+   {
+    "id": "INV-35",
+    "endpoint": "POST /api/v1/agency/templates/preview",
+    "params": [],
+    "confidence": 0.8,
+    "reason": "template field never evaluated"
+   }
+  ]
+ }
+}

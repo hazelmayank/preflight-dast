@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from preflight.recon.api_map import path_params
+from preflight.recon.profile import DEFAULT_PROFILE, TargetProfile
 
 from .client import ApiClient, Exchange, Inconclusive
 from .flow import Flow, Request
@@ -53,7 +54,7 @@ class CheckContext:
     flow: Flow
     accounts: list[Account]
     amap: dict[str, Any]
-    login_path: str = "/api/v1/auth/login"
+    profile: TargetProfile = DEFAULT_PROFILE
     version: str = ""  # the deploy under test: part of every plan approval's id
     personas: PersonaPool = field(default_factory=PersonaPool)  # identity-test accounts, one pool per run
     _logins: dict[str, Login] = field(default_factory=dict)
@@ -64,18 +65,19 @@ class CheckContext:
         if fresh:
             self._logins.pop(acct.name, None)
         if acct.name not in self._logins:
-            ex = self.client.call("POST", self.login_path,
-                                  json={"email": acct.email, "password": acct.password},
+            ex = self.client.call("POST", self.profile.login_path,
+                                  json=self.profile.credentials(acct.email, acct.password),
                                   label=f"login {acct.name}", actor=acct.name)
             data = ex.json()
-            if not ex.ok or not isinstance(data, dict) or "token" not in data:
+            token = self.profile.token(data)
+            if not ex.ok or not token:
                 raise Inconclusive(f"cannot log in as {acct.name}: HTTP {ex.status}")
-            u = data.get("user")
-            if not isinstance(u, dict) or not all(k in u for k in ("id", "tenant_id", "role")):
+            who = self.profile.who(signed_in_as(self.client, self.profile, data, token, acct.name))
+            role = who.role or ("" if self.profile.role_field else acct.role)
+            if who.user_id is None or who.tenant_id is None or not role:
                 raise Inconclusive(f"login as {acct.name} returned no user id, tenant and role")
-            self._logins[acct.name] = Login(data["token"], u["id"], u["tenant_id"], u["role"],
-                                          str(u.get("name") or ""))
-            self._issued[data["token"]] = acct.name
+            self._logins[acct.name] = Login(token, who.user_id, who.tenant_id, role, who.name)
+            self._issued[token] = acct.name
         return self._logins[acct.name]
 
     def call(self, method: str, path: str, *, token: str | None = None, actor: str = "",
@@ -120,6 +122,13 @@ class CheckContext:
             return a
         raise Inconclusive(f"no test account with role {role} matching the request")
 
+    def member(self, tenant: str) -> Account:
+        """An account that belongs to ``tenant`` and to no other: its agent, or whoever it has."""
+        mine = [a for a in self.accounts if a.tenant == tenant]
+        if not mine:
+            raise Inconclusive(f"no test account in {tenant}")
+        return next((a for a in mine if a.role == "agent"), mine[0])
+
     def tenants(self) -> list[str]:
         seen: list[str] = []
         for a in self.accounts:
@@ -146,6 +155,16 @@ class CheckContext:
     def send(self, req: Request, label: str, token: str | None = None, actor: str = ""):
         return self.call(req.method, req.path, token=token or req.token, json=req.body,
                          label=label, actor=actor or req.session or "")
+
+
+def signed_in_as(client: ApiClient, profile: TargetProfile, login: Any, token: str, actor: str,
+                 purpose: str = "") -> Any:
+    """The JSON that says who an account is: the login's own answer, or the identity endpoint's."""
+    if not profile.identity_path:
+        return login
+    ex = client.call("GET", profile.identity_path, token=token, label=f"who is {actor}", actor=actor,
+                     purpose=purpose)
+    return ex.json() if ex.ok else None
 
 
 def fill(template: str, **params: str) -> str:
