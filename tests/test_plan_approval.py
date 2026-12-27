@@ -95,6 +95,14 @@ def test_the_binding_comes_from_the_gateway_policy_and_is_capped(rig, policy, tm
     assert ask(long)["binding"]["ttl_s"] == 900
 
 
+def test_a_route_with_an_unknown_name_is_part_of_the_plan_and_shown_to_the_person(rig):
+    pid = granted(rig, endpoints=[{"method": "POST", "template": "/v/{voucher_id}/redeem"}], budget=1)
+    assert rig.gw.plan_approvals.get(pid)["binding"]["rules"] == ["unrecognised_change"]
+    assert send(rig, "/v/1/redeem", pid=pid).status == 200
+    with pytest.raises(ApprovalRequired):  # its budget is spent
+        send(rig, "/v/1/redeem", pid=pid)
+
+
 # -- anything outside the binding is held for a single-request approval --------------------------------------
 @pytest.mark.parametrize("path,actor,plan,why", [
     ("/b/1/cancel", "acme_admin", "INV-01", "rule cancellation is not in the plan approval"),

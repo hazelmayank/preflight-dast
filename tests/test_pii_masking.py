@@ -117,7 +117,7 @@ def test_inv08_still_sees_the_leak_on_raw_data_and_the_evidence_still_names_it()
 def test_the_audit_log_never_holds_personal_data(policy, tmp_path):
     body = {"bookings": [{"id": "BK-1", "customer": dict(PII)}]}
     rig = Rig(policy, tmp_path, lambda r: httpx.Response(200, json=body))
-    rig.gw.send("POST", f"{BASE}/api/v1/customers", json_body={"name": "Ravi", **PII})
+    rig.gw.send("POST", f"{BASE}/api/v1/customers/C-1/documents", json_body={"name": "Ravi", **PII})
     text = rig.gw.audit.path.read_text()
     assert not [v for v in VALUES if v in text]
     response = json.loads(rig.events("response")[0]["data"]["body"])

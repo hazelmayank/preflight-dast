@@ -116,7 +116,8 @@ def app_under_test(request, tmp_path, har):
                                      .replace("burst: 10", "burst: 500"), encoding="utf-8")
     server, thread = start_server(library(request.param), port)
     gw = Gateway(out_dir=tmp_path / "out", scope_path=tmp_path / "scope.yaml",
-                 limits_path=tmp_path / "limits.yaml", reserved_path=tmp_path / "reserved_actions.yaml")
+                 limits_path=tmp_path / "limits.yaml", reserved_path=tmp_path / "reserved_actions.yaml",
+                 login_path=PROFILE.login_path)
     client = ApiClient(gw, f"http://127.0.0.1:{port}")
     accounts = [Account(who, who, "admin", who, phrase) for who, phrase in PEOPLE.items()]
     steps = load_steps(har, profile=PROFILE, roles=dict.fromkeys(PEOPLE, "admin"))

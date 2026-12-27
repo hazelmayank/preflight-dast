@@ -30,7 +30,7 @@ class Clock:
         self.t += s
 
 
-def make(policy, tmp_path, handler=None, clock=None):
+def make(policy, tmp_path, handler=None, clock=None, **kw):
     seen = []
 
     def default(request: httpx.Request) -> httpx.Response:
@@ -52,6 +52,7 @@ def make(policy, tmp_path, handler=None, clock=None):
         transport=httpx.MockTransport(wrapped),
         clock=clock,
         sleep=clock.sleep,
+        **kw,
     )
     return gw, seen, clock
 
@@ -204,6 +205,35 @@ def test_non_reserved_state_change_is_not_held(policy, tmp_path):
     gw, seen, _ = make(policy, tmp_path)
     gw.send("POST", f"{BASE}/api/v1/holds", json_body={"offer_id": 1})
     assert len(seen) == 1
+
+
+def test_only_the_configured_login_route_may_have_any_name(policy, tmp_path):
+    gw, seen, _ = make(policy, tmp_path, login_path="/session/v2/open")
+    assert gw.send("POST", f"{BASE}/session/v2/open", json_body={"pin": "x"}).status == 200
+    for method, path in (("DELETE", "/session/v2/open"), ("POST", "/session/v2/open/all"),
+                         ("POST", "/x/session/v2/open"), ("POST", "/session/v2")):
+        with pytest.raises(ApprovalRequired):
+            gw.send(method, f"{BASE}{path}")
+    assert len(seen) == 1 and events(gw)[0]["data"]["login_path"] == "/session/v2/open"
+
+
+def test_a_reserved_rule_wins_over_the_configured_login_route(policy, tmp_path):
+    gw, seen, _ = make(policy, tmp_path, login_path="/bookings/1/pay")
+    with pytest.raises(ApprovalRequired):
+        gw.send("POST", f"{BASE}/bookings/1/pay", json_body={"amount": 1})
+    assert seen == []
+
+
+def test_a_state_change_with_an_unknown_name_is_held_until_a_human_approves(policy, tmp_path):
+    gw, seen, _ = make(policy, tmp_path)
+    url = f"{BASE}/api/v1/vouchers/V-1/redeem"
+    with pytest.raises(ApprovalRequired) as held:
+        gw.send("POST", url, json_body={"amount": 5})
+    assert seen == [] and held.value.rule == "unrecognised_change"
+    assert gw.send("GET", url).status == 200  # reading it needs nobody
+    gw.approvals.approve(held.value.approval_id, "alice")
+    assert gw.send("POST", url, json_body={"amount": 5}, approval_id=held.value.approval_id).status == 200
+    assert len(seen) == 2
 
 
 # -- rate limit and health ------------------------------------------------------------------

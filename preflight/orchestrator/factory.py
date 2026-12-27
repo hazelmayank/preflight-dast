@@ -40,5 +40,5 @@ def build(config_path: Path | str, scope_path: Path | str = SCOPE) -> Orchestrat
         load_steps(cfg.har, profile=cfg.profile)  # an unusable HAR stops the run here, before any request
     except HarError as exc:
         raise ConfigError(f"inputs.har: {exc}") from None
-    gateway = Gateway(out_dir=cfg.out_dir, scope_path=scope_path)
+    gateway = Gateway(out_dir=cfg.out_dir, scope_path=scope_path, login_path=cfg.profile.login_path)
     return Orchestrator(cfg, gateway, make_llm(cfg, gateway))

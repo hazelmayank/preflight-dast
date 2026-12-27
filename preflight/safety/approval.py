@@ -63,7 +63,8 @@ class ReservedRule:
     path_re: re.Pattern[str]
 
 
-_RESERVED_KEYS = frozenset({"approval_ttl_seconds", "state_changing_requires_approval", "reserved"})
+_RESERVED_KEYS = frozenset({"approval_ttl_seconds", "state_changing_requires_approval", "reserved",
+                            "ordinary"})
 _RULE_KEYS = frozenset({"name", "methods", "path_regex"})
 _METHODS = frozenset({"GET", "HEAD", "OPTIONS", *STATE_CHANGING})
 
@@ -82,12 +83,30 @@ def _rule(r: Any) -> ReservedRule:
     return ReservedRule(name, frozenset(m.upper() for m in methods), re.compile(pattern, re.IGNORECASE))
 
 
-class ReservedActions:
-    """Reserved-action policy loaded from YAML."""
+_ORDINARY = re.compile(r"([A-Z]+) ((?:/(?:\*|[A-Za-z0-9_-]+))+)")
+UNRECOGNISED = "unrecognised_change"
 
-    def __init__(self, rules: list[ReservedRule], ttl_s: int, hold_all_state_changing: bool):
+
+def _ordinary(route: Any) -> tuple[str, tuple[str, ...]]:
+    """``POST /auth/login`` -> its method and path segments. Plain text on purpose, not a pattern: it covers
+    paths that END with these segments (``*`` is any one of them) and never what lies below."""
+    m = _ORDINARY.fullmatch(route) if isinstance(route, str) else None
+    segments = tuple(m.group(2).split("/")[1:]) if m else ()
+    if not m or m.group(1) not in STATE_CHANGING or set(segments) <= {"*"}:
+        raise ValueError(f"an ordinary route is a state-changing method and a path ending: {route!r}"[:200])
+    return m.group(1), segments
+
+
+class ReservedActions:
+    """Reserved-action policy loaded from YAML. A state-changing request needs a person unless the policy
+    lists its route as ordinary, so a route with a name nobody thought of is held, not let through."""
+
+    def __init__(self, rules: list[ReservedRule], ttl_s: int, hold_all_state_changing: bool,
+                 ordinary: list[tuple[str, tuple[str, ...]]] | None = None):
         self.rules, self.ttl_s = rules, ttl_s
         self.hold_all_state_changing = hold_all_state_changing
+        self.ordinary = ordinary or []
+        self.login_path = ""  # the login route the run config names: signing in needs no person
 
     @classmethod
     def from_file(cls, path: Path | str) -> ReservedActions:
@@ -110,7 +129,10 @@ class ReservedActions:
         reserved = raw.get("reserved")
         if not isinstance(reserved, list) or not (reserved or hold_all):
             raise ValueError("reserved must be a non-empty list of rules")
-        return cls([_rule(r) for r in reserved], ttl, hold_all)
+        ordinary = raw.get("ordinary", [])
+        if not isinstance(ordinary, list):
+            raise ValueError("ordinary must be a list of routes")
+        return cls([_rule(r) for r in reserved], ttl, hold_all, [_ordinary(r) for r in ordinary])
 
     def match(self, method: str, path: str) -> str | None:
         """Return the reserved-action name that applies, or None."""
@@ -118,9 +140,19 @@ class ReservedActions:
         for rule in self.rules:
             if method in rule.methods and rule.path_re.search(path):
                 return rule.name
-        if self.hold_all_state_changing and method in STATE_CHANGING:
+        if method not in STATE_CHANGING:
+            return None
+        if self.hold_all_state_changing:
             return "state_changing"
-        return None
+        if self._is_ordinary(method, path) or (method == "POST" and path == self.login_path):
+            return None
+        return UNRECOGNISED
+
+    def _is_ordinary(self, method: str, path: str) -> bool:
+        have = path.split("/")[1:]
+        return any(m == method and len(end) <= len(have) and all(
+            e == h or (e == "*" and h) for e, h in zip(end, have[-len(end):], strict=True))
+            for m, end in self.ordinary)
 
 
 class ApprovalQueue:
