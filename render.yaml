@@ -1,0 +1,10 @@
+# Render Blueprint: one free web service with the read-only public demo. No secrets are needed.
+services:
+  - type: web
+    name: preflight-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.render
+    healthCheckPath: /
+    autoDeployTrigger: commit

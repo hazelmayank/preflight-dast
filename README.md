@@ -8,6 +8,9 @@
 documentation, and proves which business rules the new version breaks.** Then it files a ticket for the right team
 and tests the fix by itself.
 
+**Live demo: <https://preflight-demo.onrender.com>** (a read-only copy of a finished run; the first load can take
+up to a minute while the free server wakes up)
+
 > **AI suggests. Code decides. Humans approve anything risky.**
 
 ![The control room while the agent retests v1.1.0: a person is asked to approve, and the three answers on top say that v1.1.0 cannot ship yet](docs/images/live-map.png)
@@ -65,6 +68,7 @@ from `/mnt/c` it is much slower.
 | Run all tests (1,400+) | `python -m pytest` |
 | Score the last run | `python -m bench.score` |
 | Use Docker | `docker compose up --build` |
+| Host a read-only copy of a finished run | connect the repository on [Render](https://render.com) as a Blueprint ([render.yaml](render.yaml)) |
 
 With `make`, the same things are `make demo-live`, `make demo-live MANUAL=1`, `make test`, `make bench` and `make up`.
 
