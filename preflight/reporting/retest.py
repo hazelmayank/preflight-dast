@@ -16,7 +16,7 @@ from preflight.execution.checks import REGISTRY
 from preflight.execution.client import Blocked, Inconclusive
 from preflight.execution.oracle import CheckContext, CheckResult
 from preflight.execution.plan_scope import plan_approval
-from preflight.execution.verifier import error_reason
+from preflight.execution.verifier import error_reason, no_answer, recorded
 from preflight.safety.killswitch import KillSwitchEngaged
 
 from .tickets import TicketStore
@@ -24,8 +24,9 @@ from .tickets import TicketStore
 
 def _run(ctx: CheckContext, plan: CheckPlan, version: str) -> tuple[str, str, CheckResult | None]:
     try:
-        with plan_approval(ctx, plan, trials=1):
-            return "ran", "", REGISTRY[plan.check](ctx, plan, True)
+        with plan_approval(ctx, plan, trials=1), recorded(ctx) as log:
+            res = REGISTRY[plan.check](ctx, plan, True)
+        return "ran", no_answer(plan, log), res
     except Blocked as exc:
         return "blocked_by_policy", f"{version}: {exc}", None
     except Inconclusive as exc:
@@ -36,12 +37,15 @@ def _run(ctx: CheckContext, plan: CheckPlan, version: str) -> tuple[str, str, Ch
         return "error", f"{version}: {error_reason(exc)}", None
 
 
-def _judge(t: dict[str, Any], res: CheckResult, version: str) -> tuple[str, str]:
+def _judge(t: dict[str, Any], res: CheckResult, version: str, doubt: str = "") -> tuple[str, str]:
+    """``doubt``: why this run cannot show that a violation is gone (``no_answer``)."""
     if res.control_ok is False:
         return "inconclusive", f"{version}: the normal flow failed, so the control did not pass"
     cause = t.get("cause", "")
     if res.violated and (not cause or any(ex.cause == cause for ex in res.proof)):
         return "still_vulnerable", f"still violated on {version}"
+    if doubt:
+        return "inconclusive", f"{version}: {doubt}"
     if res.violated:
         return "resolved", f"the {cause} cause no longer shows on {version} (the check still finds another)"
     why = f" ({res.note})" if res.note else ""  # e.g. where a chained check was stopped
@@ -59,7 +63,7 @@ def retest_tickets(ctx: CheckContext, store: TicketStore, ticket_ids: list[str],
     for tickets in groups.values():
         kind, detail, res = _run(ctx, CheckPlan.model_validate(tickets[0]["plan"]), version)
         for t in tickets:
-            outcome, why = _judge(t, res, version) if res is not None else (kind, detail)
+            outcome, why = _judge(t, res, version, detail) if res is not None else (kind, detail)
             store.record_retest(t["id"], version, outcome, why, deployed_at)
             out[t["id"]] = outcome
     return out

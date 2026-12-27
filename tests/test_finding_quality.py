@@ -234,6 +234,41 @@ def test_an_inconclusive_result_never_opens_a_ticket_and_never_counts_as_clean(m
     assert store.open_tickets() == [after]  # still retested on the next deploy
 
 
+@pytest.mark.parametrize(("check", "status", "verdict", "after_retest"), [
+    ("refund_bound", 400, "rejected", "resolved"),  # the app refused the refund: a real answer
+    ("refund_bound", 503, "inconclusive", "inconclusive"),
+    ("refund_bound", 429, "inconclusive", "inconclusive"),
+    ("rate_limit", 429, "rejected", "resolved"),  # here a limit is the safe answer
+    ("error_leak", 500, "rejected", "resolved"),  # this check reads server errors and found no internals
+])
+def test_a_server_error_or_a_rate_limit_is_never_read_as_clean(monkeypatch, tmp_path, check, status, verdict,
+                                                               after_retest):
+    from types import SimpleNamespace
+
+    from preflight.execution import verifier
+    from preflight.execution.oracle import CheckResult
+    from preflight.reporting import retest
+    from preflight.reporting.tickets import TicketStore
+
+    class Gateway:
+        def send(self, *a, **kw):
+            return SimpleNamespace(status=status, text="{}", headers={})
+
+    ctx = SimpleNamespace(client=ApiClient(Gateway(), "http://127.0.0.1:8000"))
+
+    def not_violated(ctx, plan, with_control):
+        ctx.client.call("POST", "/x", label="variation")
+        return CheckResult(plan.invariant_id, violated=False, control_ok=True)
+
+    f = _finding(check)
+    monkeypatch.setitem(verifier.REGISTRY, check, not_violated)
+    assert verifier.verify(ctx, _plan(f)).status == verdict
+    store = TicketStore(tmp_path)
+    t = _file(store, f)[0]
+    assert retest.retest_ticket(ctx, store, t["id"], "v1.1.0") == after_retest
+    assert (store.get(t["id"])["status"] == "Resolved") == (after_retest == "resolved")
+
+
 def test_a_retest_judges_each_cause_of_a_shared_plan_once(monkeypatch, tmp_path):
     from preflight.execution.client import Exchange
     from preflight.execution.oracle import CheckResult
