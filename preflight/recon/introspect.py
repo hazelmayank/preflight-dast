@@ -7,6 +7,7 @@ need a login, without calling anything that changes state.
   are never sent.
 * A ``GET`` with no credentials, using only ids already seen in traffic, shows whether a read needs
   a login (``401``/``403``) or answers anyone (``2xx``). Only field names are kept from the answer.
+  These go first: when the budget runs out, an open read matters more than a list of methods.
 
 Every request goes through the gateway, is budgeted, and skips the paths the agent may never touch.
 """
@@ -60,7 +61,7 @@ class IntrospectionReport:
         return self._first("anonymous", template)
 
 
-def _forbidden(path: str) -> bool:
+def forbidden(path: str) -> bool:
     return any(p.search(path) for p in ceiling.FORBIDDEN_TARGET_PATHS)
 
 
@@ -73,6 +74,21 @@ def _concrete(template: str, examples: dict[str, list[str]], placeholder: str | 
             return None
         path = path.replace("{" + param + "}", value, 1)
     return path
+
+
+def with_sibling_ids(templates: dict[str, dict[str, list[str]]]) -> dict[str, dict[str, list[str]]]:
+    """``templates`` where a parameter with no id of its own takes the ids seen for the same parameter of
+    the same collection: a booking id from ``/bookings/{booking_id}`` also fits
+    ``/bookings/{booking_id}/documents``. No id is invented."""
+    def upto(template: str, param: str) -> str:
+        return template.partition("{" + param + "}")[0]
+
+    seen: dict[str, set[str]] = {}
+    for t, ids in templates.items():
+        for p in path_params(t):
+            seen.setdefault(upto(t, p), set()).update(ids.get(p, ()))
+    return {t: {**ids, **{p: sorted(ids.get(p) or seen[upto(t, p)]) for p in path_params(t)}}
+            for t, ids in templates.items()}
 
 
 def _allow(header: str) -> tuple[str, ...]:
@@ -128,22 +144,22 @@ def _introspect(client: ApiClient, report: IntrospectionReport, asked: set[tuple
         nowhere = f"/preflight-probe-{secrets.token_hex(8)}-not-a-route"
         base = send("baseline", method, nowhere, nowhere)
         report.not_found_status = base.status if base else None
-    for template in sorted(templates):
-        if _forbidden(template):
-            continue
-        path = _concrete(template, templates[template], placeholder="1")
-        if path is None:
-            continue
-        if send("allow", method, template, path) is None and report.requests >= max_requests:
-            break
     if anonymous_get:
         for template in sorted(get_templates):
-            if _forbidden(template):
+            if forbidden(template):
                 continue
             path = _concrete(template, templates.get(template, {}), placeholder=None)
             if path is None:
                 continue  # no id seen in traffic: an invented one would prove nothing
             if send("anonymous", "GET", template, path) is None and report.requests >= max_requests:
                 break
+    for template in sorted(templates):
+        if forbidden(template):
+            continue
+        path = _concrete(template, templates[template], placeholder="1")
+        if path is None:
+            continue
+        if send("allow", method, template, path) is None and report.requests >= max_requests:
+            break
     if report.requests >= max_requests:
         report.notes.append(f"introspection budget of {max_requests} requests spent")

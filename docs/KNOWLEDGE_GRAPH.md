@@ -11,7 +11,7 @@ The graph is information, not a verdict. Findings still need a passing control a
 
 | Source | Module | Requests | What it adds |
 |---|---|---|---|
-| Front-end bundle | `recon/js_parser.py` | 2 GETs | endpoints the UI advertises, body field names |
+| Front-end bundle | `recon/js_parser.py` | 2 GETs | endpoints the UI advertises, body field names; reads helper calls, `fetch`, `axios` and path constants |
 | Recorded journeys (HAR) | `recon/har_parser.py` | none | endpoints, roles, tenants, parameter values, workflow order |
 | Access logs, 30 and 90 days | `recon/logs.py` | none | live traffic, ids, active / zombie / shadow labels |
 | Role crawl | `recon/crawler.py` | GET only | per role: reads allowed (2xx) and refused (401/403), response field names |
@@ -114,7 +114,9 @@ Each deploy builds a fresh graph and merges it into the stored one:
   parameters did not change, and is marked `active_evidence_from`.
 
 The passive sources run on every deploy before proposals. The active ones run after the checks so that
-time-to-first-proof is unchanged, on the deploys `discovery.active_on` names (default: the first).
+time-to-first-proof is unchanged, on the deploys `discovery.active_on` names (default: the first). A later
+deploy sends an anonymous GET and an OPTIONS only for the reads that never had one, such as a route it added,
+within `max_requests_new_reads`; an id is taken from traffic on the same collection, never invented.
 A damaged graph file starts a fresh history, with a note, and never stops the run.
 
 ## Safety

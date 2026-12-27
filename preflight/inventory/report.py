@@ -21,7 +21,7 @@ from typing import Any
 import yaml
 
 from preflight.knowledge.inventory import ServiceInventory
-from preflight.recon.api_map import current_versions
+from preflight.recon.api_map import current_versions, path_params
 from preflight.safety.files import read_file, replace_file
 from preflight.triage.triage import ticket_owner
 
@@ -76,7 +76,8 @@ def _anonymous(key: str, node: dict[str, Any], probe_hits: dict[str, dict[str, A
     return {"probed": status is not None, "status": status, "reachable": reachable,
             "allowed_methods": node.get("allowed_methods"), "evidence_from": since,
             "note": ("GET with no credentials" + (f", on {since}" if since else "")) if status is not None
-            else "no id seen in traffic: not probed"}
+            else ("no id for it seen in traffic, or not asked yet: not probed" if path_params(path)
+                  else "not asked yet: not probed")}
 
 
 def recommend(label: str, anon: dict[str, Any], sensitive: list[dict[str, str]], current: str | None

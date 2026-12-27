@@ -61,8 +61,8 @@ class Orchestrator:
                                 plan_approvals=cfg.plan_approvals)
         self.rulebook = Rulebook(cfg.out_dir / "rulebook.json")
         self.tickets = TicketStore(cfg.out_dir, environment=cfg.base_url)
-        self.knowledge = KnowledgeKeeper(cfg, self.client)
         self.inventory = InventoryKeeper(cfg, self.client)
+        self.knowledge = KnowledgeKeeper(cfg, self.client, excluded=self.inventory.policy.excluded)
         self.safety = SafetyCounters(gateway)
         self.plans: dict[str, CheckPlan] = {}
         self.recon: Recon | None = None
@@ -526,12 +526,12 @@ class Orchestrator:
                  "source": v.get("source", "unknown")}
                 for v in self.rulebook.data()["items"].values()]
 
-    def _update_knowledge(self, active: bool) -> None:
+    def _update_knowledge(self, active: bool, reads: set[str] | None = None) -> None:
         assert self.recon is not None and self.snapshot is not None
         confirmed = [(base_id(c.id), c.method, c.endpoint) for c in self.rulebook.confirmed()]
         # The passive pass of a signal-started cycle is a new entry; the active pass then refines it.
         graph = self.knowledge.update(self.recon, self.snapshot.version, self.snapshot.bundle, confirmed,
-                                      active, "" if active else self._trigger)
+                                      active, "" if active or reads else self._trigger, reads)
         last = graph.deployments[-1]
         self.gw.audit.append("knowledge_graph", version=last["version"],
                              active=active, nodes=len(graph.nodes), edges=len(graph.edges),
@@ -556,26 +556,33 @@ class Orchestrator:
     def _active_discovery(self) -> None:
         """Read-only role crawl and route introspection, after the checks so proofs are not delayed. A new
         deploy is never kept waiting by it: between requests it checks for one and yields (see
-        ``_deploy_pending``); the next deploy's discovery carries on from where it stopped."""
-        if self.knowledge.active_due():
+        ``_deploy_pending``); the next deploy's discovery carries on from where it stopped. After the first
+        run, a deploy asks only about the reads that were never asked."""
+        assert self.recon is not None and self.snapshot is not None
+        due = self.knowledge.active_due()
+        reads = set() if due else self.knowledge.unasked_reads(self.recon, self.graph)
+        if not due and not reads:
+            self._write_inventory()  # the check verdicts of this deploy go into the report
+            return
+        if due:
             self._to("MAPPING", "discovering per role: crawling as each persona and introspecting routes "
                                 "(GET and OPTIONS only)")
-            assert self.recon is not None and self.snapshot is not None
             self._to("MAPPING", "inventory discovery: probing guessed older versions and fetching the old "
                                 "bundles the archive names (GET only, budgeted)")
-            self._yield_check = (self.events.mtime(), 0.0)
-            try:
-                with self.client.yielding(self._deploy_pending):
+        else:
+            self._to("MAPPING", f"asking whether {len(reads)} new read{'s' if len(reads) > 1 else ''} "
+                                "need a login (GET and OPTIONS only)")
+        self._yield_check = (self.events.mtime(), 0.0)
+        try:
+            with self.client.yielding(self._deploy_pending):
+                if due:
                     self.inventory.active(self.recon.amap, self.snapshot.version)
                     self.recon.labels = self.inventory.classify(self.recon.amap)  # with what the probe found
-                    self._update_knowledge(active=True)
-            except DeployPending as stop:
-                self.gw.audit.append("agent_action", action="discovery_paused", reason=str(stop))
-                self._to("MAPPING", f"active discovery paused: {stop}; it carries on after that deploy's "
-                                    "checks")
-                self._write_inventory()
-        else:
-            self._write_inventory()  # the check verdicts of this deploy go into the report
+                self._update_knowledge(active=due, reads=reads)
+        except DeployPending as stop:
+            self.gw.audit.append("agent_action", action="discovery_paused", reason=str(stop))
+            self._to("MAPPING", f"active discovery paused: {stop}; it carries on after that deploy's checks")
+            self._write_inventory()
 
     def _deploy_pending(self) -> str | None:
         """Asked before each discovery request: has a new deploy arrived? A deploy event (the webhook) says

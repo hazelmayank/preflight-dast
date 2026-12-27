@@ -3,17 +3,21 @@ introspection, and the graph built from them. Nothing here may change the target
 
 import json
 import re
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from preflight.execution.client import ApiClient
 from preflight.execution.oracle import Account
+from preflight.inventory.policy import load_inventory_policy
 from preflight.knowledge.builder import Evidence, build_graph
 from preflight.knowledge.policy import load_policy
+from preflight.orchestrator.knowledge import KnowledgeKeeper
 from preflight.recon.api_map import ApiMap
 from preflight.recon.crawler import crawl
-from preflight.recon.introspect import introspect
+from preflight.recon.introspect import introspect, with_sibling_ids
+from preflight.recon.profile import DEFAULT_PROFILE
 from preflight.safety.gateway import Gateway
 from target.app import app
 from target.store import DEPLOY_TOKEN, PASSWORD, world
@@ -159,6 +163,91 @@ def test_introspection_budget_is_a_hard_cap(rig):
     templates, gets = templates_of(amap)
     report = introspect(client, templates, gets, max_requests=5)
     assert report.requests == len(requests_sent(gw)) == 5 and "budget of 5" in report.notes[-1]
+
+
+def test_reads_are_asked_before_methods_when_the_budget_is_short(rig):
+    """The reads used to come last, in alphabetical order: with the shipped budget the open
+    ``/internal/debug/config`` was never asked, and the inventory said no id had been seen for it."""
+    client, gw, deploy, amap = rig
+    deploy("vulnerable")
+    templates, gets = templates_of(amap)
+    report = introspect(client, templates, gets, max_requests=len(gets) + 1)
+    # the test harness's own routes are not part of the app and may be out of scope
+    assert {p.template for p in report.probes if p.kind == "anonymous"} >= {
+        g for g in gets if not g.startswith("/_") and all(templates[g].values())}
+    assert report.anonymous("/internal/debug/config").status == 200
+
+
+def _keeper(client, tmp_path):
+    cfg = SimpleNamespace(out_dir=tmp_path, accounts=ACCOUNTS, profile=DEFAULT_PROFILE, routes=None,
+                          service_inventory=None)
+    return KnowledgeKeeper(cfg, client, excluded=load_inventory_policy().excluded)
+
+
+def test_the_shipped_budget_covers_every_route_of_the_app(rig, tmp_path):
+    client, gw, deploy, amap = rig
+    deploy("vulnerable")
+    keeper = _keeper(client, tmp_path)
+    _, intro = keeper.active(SimpleNamespace(amap=amap), [], notes := [])
+    assert not any("budget" in n for n in intro.notes + notes), intro.notes
+    api = {e.path for e in amap.endpoints.values() if not keeper.excluded(e.path)}
+    assert {p.template for p in intro.probes if p.kind == "allow"} == api  # none on /static or /_mail
+
+
+def test_a_later_deploy_asks_only_about_the_reads_it_added(rig, tmp_path):
+    """The active run is on the first deploy only, so a route added later stayed "not probed" for good. Its
+    id comes from the booking read next to it: nothing is invented."""
+    client, gw, deploy, amap = rig
+    deploy("vulnerable")
+    keeper = _keeper(client, tmp_path)
+    recon = SimpleNamespace(amap=amap, labels=[], steps=[])
+    assert keeper.unasked_reads(recon, None) == set()  # before the active run there is nothing to add to
+    first = keeper.update(recon, "v1", "b1", [], active=True)
+    assert keeper.unasked_reads(recon, first) == set()
+
+    r = httpx.post(client.base + "/_deploy", headers={"x-deploy-token": DEPLOY_TOKEN},
+                   json={"version": "v2", "mode": "vulnerable", "reset": False,
+                         "features": ["booking_documents"]})
+    assert r.status_code == 200
+    new = "/api/v1/bookings/{booking_id}/documents"
+    amap.endpoint("GET", new).sources.add("js")
+    amap.endpoint("GET", "/api/v1/vouchers/{voucher_id}").sources.add("js")  # no id was ever seen
+    passive = keeper.update(recon, "v2", "b2", [], active=False)
+    assert passive.nodes[f"endpoint:GET {new}"]["anonymous_status"] is None
+    reads = keeper.unasked_reads(recon, passive)
+    assert reads == {new}
+    before = len(requests_sent(gw))
+    graph = keeper.update(recon, "v2", "b2", [], active=False, reads=reads)
+    sent = requests_sent(gw)[before:]
+    assert len(sent) == 3 and {m for m, _ in sent} == {"GET", "OPTIONS"}  # not found, the read, its methods
+    node = graph.nodes[f"endpoint:GET {new}"]
+    assert node["anonymous_status"] and node["allowed_methods"] == ["GET"]
+    # what the first deploy's run found is still there, and dated
+    me = graph.nodes["endpoint:GET /api/v1/me"]
+    assert me["anonymous_status"] == 401 and me["active_evidence_from"] == "v1"
+    assert len(graph.deployments) == 2
+    assert keeper.unasked_reads(recon, graph) == set()
+
+
+def test_new_reads_are_not_asked_when_the_policy_turns_active_discovery_off(rig, tmp_path):
+    client, gw, deploy, amap = rig
+    deploy("fixed")
+    keeper = _keeper(client, tmp_path)
+    recon = SimpleNamespace(amap=amap, labels=[], steps=[])
+    graph = keeper.update(recon, "v1", "b1", [], active=False)
+    keeper.active_runs = 1  # as after a restart
+    assert keeper.unasked_reads(recon, graph)
+    off = keeper.policy.discovery.model_copy(update={"active_on": "never"})
+    keeper.policy = keeper.policy.model_copy(update={"discovery": off})
+    assert keeper.unasked_reads(recon, graph) == set() and requests_sent(gw) == []
+
+
+def test_ids_are_shared_only_inside_one_collection():
+    got = with_sibling_ids({"/api/v1/bookings/{booking_id}": {"booking_id": ["BK-1"]},
+                            "/api/v1/bookings/{booking_id}/documents": {},
+                            "/api/v2/bookings/{booking_id}": {}, "/api/v1/me": {}})
+    assert got["/api/v1/bookings/{booking_id}/documents"] == {"booking_id": ["BK-1"]}
+    assert got["/api/v2/bookings/{booking_id}"] == {"booking_id": []} and got["/api/v1/me"] == {}
 
 
 def test_introspection_finds_a_method_no_client_used(rig):
