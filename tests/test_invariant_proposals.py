@@ -38,6 +38,20 @@ def test_replay_serves_all_eight_invariants_and_labels_the_source(api_map_dict):
     assert "hand-authored fixture" in llm.provenance("propose_invariants")["source"]
 
 
+def test_the_demo_replays_an_unedited_live_answer_and_still_calls_it_a_replay(api_map_dict):
+    import yaml
+
+    config = yaml.safe_load((REC.parent / "config.yaml").read_text(encoding="utf-8"))
+    llm = RecordedLLM(REC.parent.parent / config["recordings_dir"])
+    said = llm.provenance("propose_invariants")
+    assert llm.mode == "replay"
+    assert said["source"].startswith("recorded from a live call to api.groq.com on 2026-")
+    assert said["model"] == "openai/gpt-oss-120b"
+    p = propose_invariants(llm, api_map_dict)
+    # what the model got wrong stays in the recording, and is refused with a reason
+    assert len(p.accepted) == 27 and len(p.rejected) == 3 and all(r["reason"] for r in p.rejected)
+
+
 def test_low_confidence_goes_to_the_human_queue(api_map_dict):
     p = propose_invariants(RecordedLLM(REC), api_map_dict)
     assert p.low_confidence_ids == ["INV-08"]

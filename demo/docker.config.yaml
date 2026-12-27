@@ -15,7 +15,7 @@ inputs:
   archive: target/fixtures/archive_captures.json
   past_findings: target/fixtures/past_findings.yaml
 out_dir: out
-recordings_dir: demo/recordings
+recordings_dir: demo/recordings/live
 approval_wait_seconds: 120
 confirm_wait_seconds: 120
 poll_seconds: 1

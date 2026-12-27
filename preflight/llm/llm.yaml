@@ -1,5 +1,7 @@
 # Where proposals come from. PREFLIGHT_LLM_PROVIDER overrides `provider` for one run.
-#   recorded: replay demo/recordings, no network and no key (shown as a replay everywhere)
+#   recorded: replay saved answers, no network and no key (shown as a replay everywhere). The demo replays
+#     demo/recordings/live, the unedited answer of a real model; the tests use the one in demo/recordings,
+#     written by the team
 #   none: no model, every check comes from the team's rules in knowledge.yaml
 #   groq | anthropic: a live model. Needs GROQ_API_KEY or ANTHROPIC_API_KEY in the environment, and a scope
 #     file that names the provider's host (demo/live.scope.yaml).
