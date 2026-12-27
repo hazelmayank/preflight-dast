@@ -121,9 +121,9 @@ class SpyLLM(RecordedLLM):
         super().__init__(ROOT / "demo" / "recordings")
         self.payloads = []
 
-    def complete_json(self, task, system, payload, tier="small"):
+    def complete_json(self, task, system, payload, schema=None):
         self.payloads.append(json.dumps({"task": task, "system": system, "payload": payload}))
-        return super().complete_json(task, system, payload, tier)
+        return super().complete_json(task, system, payload, schema)
 
 
 def test_no_llm_payload_holds_a_secret(recon):

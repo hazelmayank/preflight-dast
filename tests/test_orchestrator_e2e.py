@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from preflight.discovery.invariant_schema import base_id
+from preflight.discovery.invariants import propose_invariants
 from preflight.discovery.rulebook import Rulebook
 from preflight.execution.client import Blocked, Inconclusive
 from preflight.execution.oracle import Account
@@ -442,6 +443,64 @@ def test_the_whole_loop_works_with_no_model_at_all(rig):
     assert {i["source"] for i in orch.rs.data["invariants"]} == {"rules"}
     said = [a for a in _audit(orch, "agent_action") if a["action"] == "propose_invariants"]
     assert [(a["mode"], a["prompt_version"], a["accepted"]) for a in said] == [("rules", "none", [])] * 2
+
+
+class FakeLive:
+    """Stands in for a live model: names one check a rule also names, one no rule names and one invention."""
+    name, mode = "fake-live", "live"
+
+    def __init__(self):
+        self.asked = []
+
+    def complete_json(self, task, system, payload, schema=None):
+        self.asked.append(payload)
+        named = [("INV-01", f"POST {REFUNDS}"), ONLY_MODEL, ("INV-02", "GET /api/v1/made/up")]
+        return {"invariants": [{"id": inv, "endpoint": where, "params": [], "confidence": 0.9, "reason": "r"}
+                               for inv, where in named]}
+
+    def provenance(self, task):
+        return {"source": "live call to a test double", "model": "fake-1"}
+
+
+REFUNDS = "/api/v1/bookings/{booking_id}/refunds"
+ONLY_MODEL = ("INV-12", "GET /api/v1/bookings/{booking_id}")  # there is no text query to inject into here
+
+
+def test_a_live_model_adds_checks_beside_the_rules_and_its_answer_can_be_replayed(rig, tmp_path):
+    orch, deploy, human, _ = rig
+    orch.llm = FakeLive()
+    deploy("v1.0.0", "vulnerable", True)
+    threading.Thread(target=human, daemon=True).start()
+
+    def fix():
+        while orch.state != "MONITORING":
+            time.sleep(0.05)
+        deploy("v1.1.0", "fixed", False)
+
+    threading.Thread(target=fix, daemon=True).start()
+    stop_after(orch, 2)
+    assert orch.run() == "stopped"
+    tickets = orch.tickets.all()
+    assert sorted(base_id(t["invariant_id"]) for t in tickets) == sorted(base_id(i) for i in FIRST_TICKETS)
+    # asked once per shape of the API, not once per deploy
+    assert [p for i, p in enumerate(orch.llm.asked) if p in orch.llm.asked[:i]] == []
+    assert orch.rs.data["llm"]["mode"] == "live" and orch.rs.data["llm"]["model"] == "fake-1"
+    only = "@".join(ONLY_MODEL)
+    assert orch.rs.data["llm"]["compared"]["only_model"] == [only]
+    source = {i["id"]: (i["source"], i["low_confidence"]) for i in orch.rs.data["invariants"]}
+    assert source[f"INV-01@POST {REFUNDS}"] == ("live", False)
+    assert source[only] == ("live", True)  # no rule backs it, so it waited for its own decision
+    assert not [i for i in source if "made/up" in i]
+    assert orch.checks[only]["status"] == "inconclusive"  # a wrong idea costs a check, never a false finding
+
+    saved = json.loads((orch.cfg.out_dir / "llm" / "propose_invariants-v1.0.0.json").read_text())
+    assert saved["source"].startswith("recorded from a live call to a test double on 20")
+    (tmp_path / "rec").mkdir()
+    (tmp_path / "rec" / "propose_invariants.json").write_text(json.dumps(saved))
+    replay = RecordedLLM(tmp_path / "rec")
+    again = propose_invariants(replay, orch.recon.amap.to_dict())
+    assert {i.id for i in again.accepted} == {f"INV-01@POST {REFUNDS}", only}
+    assert set(again.sources.values()) == {"replay"}  # a replay of a live answer is still a replay
 
 
 def test_a_model_that_fails_and_a_target_that_restarts_do_not_end_the_run(rig, monkeypatch):

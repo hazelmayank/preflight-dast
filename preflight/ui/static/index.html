@@ -1688,6 +1688,7 @@ function render(d) {
   const llm = run.llm || {};
   $("llm").textContent = llm.client
     ? "Proposals: " + (LLM_MODE[llm.mode] || "unknown source") + " | client: " + llm.client + (llm.error ? " | model error: " + llm.error : "") + " | source: " + (llm.source || "n/a") + " | model: " + (llm.model || "n/a") + " | prompt " + (llm.prompt_version || "n/a")
+      + (llm.mode === "live" && llm.compared ? " | same as a team rule: " + llm.compared.same_as_a_rule + ", only the model: " + llm.compared.only_model.length + ", rejected: " + llm.compared.rejected : "")
     : "LLM step not run yet";
 
   renderViews(d.views || {});

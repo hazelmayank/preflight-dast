@@ -1,10 +1,16 @@
-# Model routing. The small model is the default path; the large model is for escalation when a
-# proposal's confidence is below `escalate_below_confidence` (live mode only; replay ignores tiers).
-# none: no model, every check comes from the team's rules in knowledge.yaml. PREFLIGHT_LLM_PROVIDER overrides it.
-provider: recorded           # recorded | anthropic | none
+# Where proposals come from. PREFLIGHT_LLM_PROVIDER overrides `provider` for one run.
+#   recorded: replay demo/recordings, no network and no key (shown as a replay everywhere)
+#   none: no model, every check comes from the team's rules in knowledge.yaml
+#   groq | anthropic: a live model. Needs GROQ_API_KEY or ANTHROPIC_API_KEY in the environment, and a scope
+#     file that names the provider's host (demo/live.scope.yaml).
+# A model that fails or is over its limit never stops a run: the rules carry it on, and the UI says so.
+provider: recorded
 recordings_dir: demo/recordings
-models:
-  small: claude-haiku-5-5
-  large: claude-sonnet-5-5
-escalate_below_confidence: 0.6   # also the threshold below which a human must confirm the item
-max_tokens: 4000
+low_confidence_below: 0.6    # a proposal below this waits for its own human decision
+live:
+  groq:                      # its free plan allows about 8,000 tokens a minute, prompt and answer together
+    model: openai/gpt-oss-120b
+    max_tokens: 4500
+  anthropic:
+    model: claude-haiku-5-5
+    max_tokens: 8000         # its thinking counts as well

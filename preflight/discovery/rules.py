@@ -24,7 +24,7 @@ from preflight.knowledge.graph import KnowledgeGraph
 from preflight.knowledge.policy import ParamRule
 
 from .invariant_schema import CATALOGUE, InvariantCandidate, base_id, instance_id
-from .invariants import validate_candidate
+from .invariants import Proposal, validate_candidate
 
 RULE_CONFIDENCE = 0.8
 # Kinds proposed only for endpoints released after the first deploy seen (never on the first deploy, where
@@ -78,6 +78,32 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Itera
             except ValueError as exc:  # a rule match that does not validate is reported, never run
                 out.skipped.append({**where, "reason": f"invalid: {exc}"})
     return out
+
+
+def settle(proposal: Proposal, rules: RuleProposal) -> dict[str, Any]:
+    """Put the model's proposals and the team's rules together; returns how the two compare.
+
+    Where both name the same check, the rule's version runs: its parameters were written by a person. What
+    only the model proposed always waits for its own human decision, however sure the model says it is.
+    A proposal with a bare id (an older recording) is left as it is; the rules already skip its endpoint."""
+    ruled = {c.id: c for c in rules.accepted}
+    kept, agreed, alone = [], [], []
+    for c in proposal.accepted:
+        if c.id in ruled:
+            agreed.append(c.id)
+            kept.append(ruled.pop(c.id))
+        elif "@" in c.id and c.kind in NEW_ENDPOINTS_ONLY:
+            proposal.rejected.append({"item": c.model_dump(), "reason": (
+                f"{c.kind} is proposed by the rules only, for endpoints released after the first deploy")})
+        else:
+            if "@" in c.id:
+                alone.append(c.id)
+            kept.append(c)
+    proposal.accepted = kept + list(ruled.values())
+    proposal.sources.update({i: "rules" for i in ruled})
+    proposal.low_confidence_ids = sorted(({*proposal.low_confidence_ids} - {*agreed}) | {*alone})
+    return {"same_as_a_rule": len(agreed), "only_model": alone, "only_rules": len(ruled),
+            "rejected": len(proposal.rejected)}
 
 
 def supplied(graph: KnowledgeGraph, kind: str, endpoint: str, known: set[tuple[str, str]]) -> dict[str, Any]:

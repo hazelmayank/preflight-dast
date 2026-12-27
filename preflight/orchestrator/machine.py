@@ -9,14 +9,15 @@ tampered with; the run stops until a human releases the switch and restarts it.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from typing import Any
 
 from preflight.discovery.invariant_schema import CheckPlan, base_id
-from preflight.discovery.invariants import Proposal, propose_invariants, validate_candidate
+from preflight.discovery.invariants import Proposal, propose_invariants, question, validate_candidate
 from preflight.discovery.rulebook import Rulebook
-from preflight.discovery.rules import propose_from_graph
+from preflight.discovery.rules import propose_from_graph, settle
 from preflight.execution.client import APPROVAL_POLL_S, ApiClient, Blocked, DeployPending, Inconclusive
 from preflight.execution.flow import Flow
 from preflight.execution.oracle import CheckContext
@@ -61,6 +62,8 @@ class Orchestrator:
         self.plans: dict[str, CheckPlan] = {}
         self.recon: Recon | None = None
         self.graph: KnowledgeGraph | None = None
+        # what a live model was last asked, and where its answer came from
+        self._asked: tuple[dict[str, Any], dict[str, str]] | None = None
         self.rule_skips: list[dict[str, str]] = []  # rule matches not turned into checks, and why
         self.ctx: CheckContext | None = None
         self.personas = PersonaPool(cfg.personas)  # one pool for the run: a set-aside persona stays aside
@@ -366,16 +369,33 @@ class Orchestrator:
         self._update_knowledge(active=False)
         self.ctx = self._context()
 
+    def _ask_model(self, amap: dict[str, Any], mode: str) -> tuple[Proposal, dict[str, str]]:
+        """The model's proposals for this deploy and where they come from. A live model is asked again only
+        when the shape of the API changed. What it named on an earlier deploy stands: a new answer adds
+        checks, and neither drops one nor changes one that a person already decided on."""
+        if mode == "live" and self._asked and self._asked[0] == question(amap):
+            self._to("PROPOSING", "the API map is the same as when the model was last asked: its proposals "
+                                  "are kept, no new call")
+            return self._keep_proposals(amap), self._asked[1]
+        self._to("PROPOSING", "no model configured: the team's knowledge.yaml rules say which checks apply"
+                 if mode == "rules" else f"asking {self.llm.name} which catalogued invariants apply where")
+        proposal = propose_invariants(self.llm, amap, load_llm_config()["low_confidence_below"])
+        prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
+        if mode == "live":
+            self._save_reply(proposal, prov)
+            self._asked = (question(amap), prov)
+            earlier = self._keep_proposals(amap)
+            had = {c.id for c in earlier.accepted}
+            proposal.accepted = earlier.accepted + [c for c in proposal.accepted if c.id not in had]
+            proposal.sources = {**proposal.sources, **earlier.sources}
+        return proposal, prov
+
     def _propose(self) -> None:
         assert self.recon is not None
         mode = getattr(self.llm, "mode", "unknown")
-        self._to("PROPOSING", "no model configured: the team's knowledge.yaml rules say which checks apply"
-                 if mode == "rules" else f"asking {self.llm.name} which catalogued invariants apply where")
         amap, error = self.recon.amap.to_dict(), ""
         try:
-            threshold = load_llm_config()["escalate_below_confidence"]
-            proposal = propose_invariants(self.llm, amap, threshold)
-            prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
+            proposal, prov = self._ask_model(amap, mode)
         except LLMError as exc:  # the model is optional: the rules carry the run on, and say so
             mode, error = "rules", str(exc)[:300]
             proposal = self._keep_proposals(amap)
@@ -387,17 +407,25 @@ class Orchestrator:
                              prompt_version=version, provenance=prov, error=error,
                              accepted=[c.id for c in proposal.accepted],
                              rejected=len(proposal.rejected), low_confidence=proposal.low_confidence_ids)
-        rules = (propose_from_graph(self.graph, amap, proposal.accepted, self.knowledge.policy.parameters)
+        # a proposal with a bare id is from an older recording and stands for its endpoint; every other one is
+        # compared with the rules
+        bare = [c for c in proposal.accepted if "@" not in c.id]
+        rules = (propose_from_graph(self.graph, amap, bare, self.knowledge.policy.parameters)
                  if self.graph else None)
+        compared: dict[str, Any] = {}
         if rules is not None:
-            proposal.accepted.extend(rules.accepted)
-            proposal.sources.update({c.id: "rules" for c in rules.accepted})
+            compared = settle(proposal, rules)
             self.rule_skips = rules.skipped
             self.gw.audit.append("agent_action", action="propose_from_rules",
-                                 accepted=[c.id for c in rules.accepted], skipped=len(rules.skipped))
-            self._to("PROPOSING", f"knowledge.yaml rules add {len(rules.accepted)} checks on other "
+                                 accepted=[c.id for c in rules.accepted], skipped=len(rules.skipped),
+                                 compared=compared)
+            self._to("PROPOSING", f"knowledge.yaml rules add {compared['only_rules']} checks on other "
                                   f"endpoints; {len(rules.skipped)} rule matches left out (reasons in "
                                   "out/plan.json)")
+            if mode == "live":
+                self._to("PROPOSING", f"model and rules agree on {compared['same_as_a_rule']} checks, "
+                                      f"{len(compared['only_model'])} came only from the model (each needs "
+                                      f"its own human decision), {compared['rejected']} were rejected")
         changed = [tuple(n.removeprefix("endpoint:").split(" ", 1))
                    for n in (self.graph.deployments[-1]["changed"] if self.graph else [])]
         carried = self.rulebook.propose(proposal, prov, changed)
@@ -408,8 +436,20 @@ class Orchestrator:
         if carried["carried"]:
             self._to("PROPOSING", f"{carried['carried']} earlier decisions carry over; "
                                   f"{len(self.rulebook.awaiting_confirmation())} proposals need a person")
-        self.rs.set(llm={"client": self.llm.name, "mode": mode, "error": error, **prov},
+        self.rs.set(llm={"client": self.llm.name, "mode": mode, "error": error, "compared": compared, **prov},
                     invariants=self._invariant_rows())
+
+    def _save_reply(self, proposal: Proposal, prov: dict[str, str]) -> None:
+        """Save what a live model answered, in the format of a recording, so that it can be replayed offline
+        later under its true origin."""
+        assert self.snapshot is not None
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", self.snapshot.version)[:40]
+        folder = self.cfg.out_dir / "llm"
+        folder.mkdir(exist_ok=True)
+        replace_file(folder / f"propose_invariants-{name}.json", json.dumps({
+            "source": f"recorded from a {prov.get('source', 'live call')} on {time.strftime('%Y-%m-%d')}",
+            "model": prov.get("model", self.llm.name), "prompt_version": proposal.prompt_version,
+            "response": proposal.reply}, indent=1) + "\n")
 
     def _keep_proposals(self, amap: dict[str, Any]) -> Proposal:
         """What the model proposed on earlier deploys and still fits this deploy's map, so a person's

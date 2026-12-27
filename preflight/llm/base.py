@@ -1,4 +1,4 @@
-"""LLM client interface and model-routing config."""
+"""LLM client interface and provider config."""
 
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ class LLMClient(Protocol):
     name: str
     mode: str  # "live", "replay" or "rules": where proposals really come from, shown wherever they are
 
-    def complete_json(self, task: str, system: str, payload: dict[str, Any], tier: str = "small",
+    def complete_json(self, task: str, system: str, payload: dict[str, Any], schema: dict[str, Any],
                       ) -> dict[str, Any]:
-        """Return a JSON object. ``tier`` is "small" (default path) or "large" (escalation)."""
+        """Return a JSON object. A live model is held to the JSON ``schema``; the caller still validates."""
         ...
 
 

@@ -11,8 +11,8 @@ class RulesOnly:
     name = "rules (no AI)"
     mode = "rules"
 
-    def complete_json(self, task: str, system: str, payload: dict[str, Any], tier: str = "small",
-                      ) -> dict[str, Any]:
+    def complete_json(self, task: str, system: str, payload: dict[str, Any],
+                      schema: dict[str, Any] | None = None) -> dict[str, Any]:
         return {"invariants": []}
 
     def provenance(self, task: str) -> dict[str, str]:

@@ -17,7 +17,7 @@ class FakeLLM:
     def __init__(self, reply):
         self.reply, self.calls = reply, []
 
-    def complete_json(self, task, system, payload, tier="small"):
+    def complete_json(self, task, system, payload, schema=None):
         self.calls.append(task)
         return self.reply
 

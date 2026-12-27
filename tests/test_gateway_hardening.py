@@ -88,7 +88,7 @@ class HostileLLM:
             "id": "INV-02", "kind": "tenant_isolation_read", "method": "GET", "endpoint": endpoint,
             "statement": "a session reads only its own bookings", "confidence": 0.99, **(extra or {})}
 
-    def complete_json(self, task, system, payload, tier="small"):
+    def complete_json(self, task, system, payload, schema=None):
         return {"invariants": [self.item]}
 
 
