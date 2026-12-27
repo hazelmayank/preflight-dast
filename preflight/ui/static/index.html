@@ -678,8 +678,8 @@
   }
   .meta-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 8px 14px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 16px;
     font-size: 12px;
     background: var(--surface-low);
     border: 1px solid var(--line);
@@ -1503,7 +1503,7 @@ function renderTickets(tickets) {
       bar.append(act("Accept risk", "accept-risk", "Why is this risk accepted, and until when?"));
       body.appendChild(bar);
     }
-    body.appendChild(el("div", "panel-sub", "Reproduced " + (t.reproduced ?? 0) + "x; deploy to proof " + (t.seconds_deploy_to_proof ?? "n/a") + " s"));
+    body.appendChild(el("div", "panel-sub", "Reproduced " + (t.reproduced ?? 0) + "x; detection to proof " + (t.seconds_deploy_to_proof ?? "n/a") + " s"));
     body.appendChild(evBox);
     if ((t.history || []).length) {
       body.appendChild(el("div", "panel-sub", "History"));

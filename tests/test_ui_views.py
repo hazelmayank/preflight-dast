@@ -134,3 +134,10 @@ def test_the_state_api_serves_the_views_and_the_page_renders_them_as_text(tmp_pa
         assert f'id="{part}"' in html and f'$("{part}")' in html
     body = html[html.index("function renderViews"):html.index("const LLM_MODE")]
     assert not re.search(r"innerHTML|insertAdjacentHTML|outerHTML", body)
+
+
+def test_a_ticket_shows_each_value_beside_its_own_label():
+    """Labels and values are separate grid cells: only two columns keep a value beside its label."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    rule = re.search(r"\.meta-grid \{[^}]*grid-template-columns: ([^;]+);", html).group(1)
+    assert rule == "max-content minmax(0, 1fr)"
