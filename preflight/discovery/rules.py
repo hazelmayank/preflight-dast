@@ -12,8 +12,9 @@ the team wrote down in knowledge.yaml: a workflow step's ``requires:`` names the
 ``parameters:`` names the allowed roles of an admin route or the reads to compare with a clean one.
 
 A rule also fits a route that has other names than ours, through what the route stands for (``reads_as``, see
-``knowledge/naming.py``). Where that was worked out from data and not from a listed word, the proposal goes to
-the queue of those a person confirms one by one.
+``knowledge/naming.py``). A proposal that rests on a meaning worked out from data, not on a listed word, goes
+to the queue of those a person confirms one by one. It rests on one when it would not be there without it, or
+would have other parameters.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from preflight.execution.registry import check_for
+from preflight.execution.registry import CheckSpec, check_for
 from preflight.knowledge.graph import KnowledgeGraph
 from preflight.knowledge.policy import ParamRule
 
@@ -66,8 +67,12 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Itera
             if method not in spec.methods:
                 out.skipped.append({**where, "reason": f"{spec.id} cannot drive a {method} request"})
                 continue
-            params = supplied(graph, kind, dst, known) or written_down(
-                (parameters or {}).get(inv, ()), str(path), known, node)
+            params, through = supplied(graph, kind, dst, known)
+            if not params:
+                params, through = written_down((parameters or {}).get(inv, ()), str(path), known, node)
+            through |= called(spec, str(method), str(path), known)
+            if attrs.get("by_reading"):
+                through.add(dst)
             if missing := [p for p in spec.needs_human if p not in params]:
                 out.skipped.append({**where, "reason": (
                     f"{spec.id} needs {', '.join(missing)}, which the knowledge graph cannot "
@@ -76,10 +81,10 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Itera
             evidence = [f"knowledge.yaml applicability rule {attrs.get('selectors', [])} for {inv}"]
             if params:
                 evidence.append(f"parameters the team wrote down in knowledge.yaml: {params}")
-            if node.get("reads_as"):
-                evidence.append(f"read as {method} {node['reads_as']}: "
-                                f"{node.get('reads_note') or 'its words mean the same (naming.yaml)'}")
-            sure = node.get("reads_how", "name") == "name"
+            used = [graph.nodes[n] for n in sorted(through)]
+            evidence += [f"{n['method']} {n['path']} read as {n['reads_as']}: "
+                         f"{n.get('reads_note') or 'its words mean the same (naming.yaml)'}" for n in used]
+            sure = all(n["reads_how"] == "name" for n in used)
             raw = {"id": instance_id(inv, method, path), "kind": kind, "statement": statement,
                    "method": method, "endpoint": path, "params": params,
                    "confidence": RULE_CONFIDENCE if sure else INFERRED_CONFIDENCE, "evidence": evidence}
@@ -121,43 +126,63 @@ def settle(proposal: Proposal, rules: RuleProposal) -> dict[str, Any]:
 
 
 def supplied(graph: KnowledgeGraph, kind: str, endpoint: str, known: Container[tuple[str, str]]
-             ) -> dict[str, Any]:
-    """Parameters the graph CAN supply because the team wrote them down, not because they were inferred.
+             ) -> tuple[dict[str, Any], set[str]]:
+    """Parameters the graph CAN supply because the team wrote them down, not because they were inferred, and
+    the endpoints that count only by what they stand for.
 
     valid_transitions: the endpoints of the steps a workflow step ``requires:`` in knowledge.yaml
     (ticket requires pay). Nothing for any other kind."""
-    if kind != "valid_transitions":
-        return {}
     required: set[str] = set()
-    for step, _ in graph.into(endpoint, "maps_to"):
+    through: set[str] = set()
+    if kind != "valid_transitions":
+        return {}, through
+    for step, here in graph.into(endpoint, "maps_to"):
         for req in graph.nodes.get(step, {}).get("requires", []):
-            for dst, _ in graph.out(f"step:{req}", "maps_to"):
+            for dst, there in graph.out(f"step:{req}", "maps_to"):
                 node = graph.nodes.get(dst, {})
                 if (node.get("method"), node.get("path")) in known and node.get("method") == "POST":
                     required.add(str(node["path"]))
-    return {"related_endpoints": sorted(required)} if required else {}
+                    through |= {n for n, a in ((endpoint, here), (dst, there)) if a.get("by_reading")}
+    return ({"related_endpoints": sorted(required)} if required else {}), through
+
+
+def called(spec: CheckSpec, method: str, path: str, known: Mapping[tuple[str, str], str]) -> set[str]:
+    """The endpoints a check calls besides its own (``sends``) that it finds only by what they stand for."""
+    out: set[str] = set()
+    for s in spec.sends:
+        if not s.path or "{target}" in s.path or (s.when and not re.search(s.when, known[method, path])):
+            continue
+        routes = [(p, reads) for (m, p), reads in known.items() if m == s.method]
+        if not any(re.search(s.path, p) for p, _ in routes):
+            out.update([f"endpoint:{s.method} {p}" for p, reads in routes if re.search(s.path, reads)][:1])
+    return out
 
 
 def written_down(rules: Iterable[ParamRule], path: str, known: Mapping[tuple[str, str], str],
-                 node: Mapping[str, Any]) -> dict[str, Any]:
-    """The parameters of the first ``parameters:`` rule whose path matches. ``related_paths`` become the
-    mapped reads that match them; a rule that finds none supplies nothing, so the check is skipped.
+                 node: Mapping[str, Any]) -> tuple[dict[str, Any], set[str]]:
+    """The parameters of the first ``parameters:`` rule whose path matches, and the endpoints that count only
+    by what they stand for. ``related_paths`` become the mapped reads that match them; a rule that finds none
+    supplies nothing, so the check is skipped.
 
     ``known`` gives each mapped route with what it stands for; ``node`` is the endpoint in the graph. A match
     on either name counts, and the parameters always name the real route and its own path parameter."""
     ours, names = str(node.get("reads_as") or path), node.get("reads_params") or {}
     for rule in rules:
-        if not re.search(rule.path, path) and not re.search(rule.path, ours):
+        by_name = re.search(rule.path, path)
+        if not by_name and not re.search(rule.path, ours):
             continue
         out: dict[str, Any] = {}
+        through = set() if by_name else {f"endpoint:{node['method']} {path}"}
         if rule.allowed_roles:
             out["allowed_roles"] = list(rule.allowed_roles)
         tenant = names.get(rule.tenant_param, rule.tenant_param)
         if tenant and f"{{{tenant}}}" in path:
             out["tenant_param"] = tenant
-        related = sorted(p for (m, p), reads in known.items() if m == "GET" and p != path
-                         and any(re.search(r, p) or re.search(r, reads) for r in rule.related_paths))
+        related = {p: any(re.search(r, p) for r in rule.related_paths) for (m, p), reads in known.items()
+                   if m == "GET" and p != path
+                   and any(re.search(r, p) or re.search(r, reads) for r in rule.related_paths)}
         if related:
-            out["related_endpoints"] = related
-        return out
-    return {}
+            out["related_endpoints"] = sorted(related)
+            through |= {f"endpoint:GET {p}" for p, own in related.items() if not own}
+        return (out, through) if out else ({}, set())
+    return {}, set()

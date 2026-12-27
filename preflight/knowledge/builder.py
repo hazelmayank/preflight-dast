@@ -231,7 +231,7 @@ class _Builder:
                 hits = sorted(k for k, v in present.items()
                               if v["method"] == st.method and _named(st.path, v))
                 for k in hits:
-                    self.g.edge(sid, "maps_to", k)
+                    self.g.edge(sid, "maps_to", k, **_by_reading(re.search(st.path, present[k]["path"])))
                 roles = sorted({r for k in hits for r in present[k]["roles_allowed"]})
                 self.g.nodes[sid].update(roles=roles, mapped=bool(hits))
                 mapped.append(hits)
@@ -269,13 +269,16 @@ class _Builder:
 
     def invariants(self) -> None:
         eps = {k: v for k, v in self.g.of_kind("endpoint").items() if not v["agent_forbidden"]}
-        step_map = {sid[5:]: {d for d, _ in self.g.out(sid, "maps_to")} for sid in self.g.of_kind("step")}
+        maps = {sid[5:]: self.g.out(sid, "maps_to") for sid in self.g.of_kind("step")}
+        step_map = {s: {d for d, _ in hits} for s, hits in maps.items()}
+        named = {s: {d for d, a in hits if not a.get("by_reading")} for s, hits in maps.items()}
         for inv, (kind, statement) in sorted(CATALOGUE.items()):
             iid = self.g.node("invariant", inv, invariant_kind=kind, statement=statement)
-            for idx, sel in enumerate(self.policy.applicability.get(inv, ())):
-                for k, v in eps.items():
-                    if _matches(sel, k, v, step_map):
-                        self.g.edge(iid, "applies_to", k, basis=["rule"], selectors=[idx])
+            rules = self.policy.applicability.get(inv, ())
+            for k, v in eps.items():
+                if fits := [i for i, sel in enumerate(rules) if _matches(sel, k, v, step_map)]:
+                    own = any(_matches(rules[i], k, {**v, "reads_as": None}, named) for i in fits)
+                    self.g.edge(iid, "applies_to", k, basis=["rule"], selectors=fits, **_by_reading(own))
         for inv, method, path in self.ev.confirmed:
             key = f"endpoint:{_ep(method, path)}"
             if f"invariant:{inv}" in self.g.nodes and key in self.g.nodes:
@@ -309,6 +312,11 @@ def _reading(read: Reading | None, path: str) -> dict[str, Any]:
         return {"reads_note": read.why} if read and read.why else {}
     return {"reads_as": read.path, "reads_how": read.how, "reads_note": read.why,
             "reads_params": dict(read.params)}
+
+
+def _by_reading(own: Any) -> dict[str, bool]:
+    """Marks an edge that is there only because of what a route stands for, not by the route's own name."""
+    return {} if own else {"by_reading": True}
 
 
 def _named(pattern: str, ep: dict[str, Any]) -> bool:

@@ -182,7 +182,8 @@ def test_proposals_name_the_real_route_and_its_own_parameters(worlds):
     assert ticket.params == {"related_endpoints": ["/rest/v1/reservations/{reservation_id}/settle"]}
     bill = made["no_sensitive_exposure", "/rest/v1/bills/{bill_id}"]
     assert "/rest/v1/reservations/{reservation_id}" in bill.params["related_endpoints"]
-    assert any("read as GET /api/v1/invoices/{invoice_id}" in e for e in bill.evidence)
+    assert any(e.startswith("GET /rest/v1/bills/{bill_id} read as /api/v1/invoices/{invoice_id}")
+               for e in bill.evidence)
 
 
 def test_a_worked_out_meaning_waits_for_its_own_human_decision(worlds):
@@ -196,13 +197,34 @@ def test_a_worked_out_meaning_waits_for_its_own_human_decision(worlds):
     assert set(rules.unsure) == set(proposal.low_confidence_ids)
 
 
+def test_a_check_that_does_not_need_the_meaning_does_not_wait_for_it(worlds):
+    """Another company's record under an id: the ids and answers alone say so, whatever the route is called.
+    Where the meaning only adds a parameter, the check still waits for its own decision."""
+    rules = worlds("made-up").rules()
+    pukim = "GET /api/v1/pukim/{pukim_id}"
+    assert f"INV-02@{pukim}" in {c.id for c in rules.accepted} and f"INV-02@{pukim}" not in rules.unsure
+    leak = next(c for c in rules.accepted if c.id == "INV-08@GET /api/v1/invoices/{invoice_id}")
+    assert pukim.removeprefix("GET ") in leak.params["related_endpoints"]
+    assert leak.id in rules.unsure and any(f"{pukim} read as" in e for e in leak.evidence)
+    assert not [e for c in worlds("own").rules().accepted for e in c.evidence if "read as" in e]
+
+
+def test_a_check_that_calls_a_route_by_its_meaning_waits_too(worlds):
+    """The e-mail change is a listed name; the reset mail the takeover chain asks for next was worked out."""
+    takeover = next(c for c in worlds("synonyms").rules().accepted if c.kind == "account_takeover")
+    assert takeover.endpoint == "/rest/v1/company/profile/mail-address"
+    assert takeover.id in worlds("synonyms").rules().unsure
+    assert any("forgot-password/start read as" in e for e in takeover.evidence)
+
+
 def test_a_listed_word_is_the_teams_own_statement_and_needs_no_extra_decision(worlds):
     """Issue, start and complete are in no list, because they mean many things: those were worked out."""
     unsure = {i.split("@")[1] for i in worlds("synonyms").rules().unsure}
     assert unsure == {
         "POST /rest/v1/reservations/{reservation_id}/issue", "POST /rest/v1/session/forgot-password/start",
         "POST /rest/v1/session/forgot-password/complete",
-        "GET /rest/v1/backoffice/agencies/{agency_id}/staff"}
+        "GET /rest/v1/backoffice/agencies/{agency_id}/staff",
+        "PATCH /rest/v1/company/profile/mail-address"}  # its takeover chain asks for the reset mail
     assert worlds("own").rules().unsure == worlds("prefix").rules().unsure == []
 
 
