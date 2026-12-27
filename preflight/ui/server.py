@@ -485,7 +485,7 @@ def confirm(who: Who) -> dict[str, Any]:
         raise HTTPException(400, str(exc)) from exc
 
 
-@app.post("/api/invariants/{inv_id}/confirm")
+@app.post("/api/invariants/{inv_id:path}/confirm")  # :path, an id may hold slashes (INV-08@GET /api/...)
 def confirm_one(inv_id: str, who: Who) -> dict[str, str]:
     try:
         decisions.confirm_low_confidence(Rulebook(out_dir() / "rulebook.json"), inv_id, _human(who))
@@ -494,7 +494,7 @@ def confirm_one(inv_id: str, who: Who) -> dict[str, str]:
     return {"confirmed": inv_id}
 
 
-@app.post("/api/invariants/{inv_id}/reject")
+@app.post("/api/invariants/{inv_id:path}/reject")
 def reject_one(inv_id: str, who: Who) -> dict[str, str]:
     try:
         decisions.reject_invariant(Rulebook(out_dir() / "rulebook.json"), inv_id, _human(who))
