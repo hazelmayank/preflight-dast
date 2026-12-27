@@ -45,11 +45,43 @@ def label(variation: str, text: str) -> str:
 
 
 def route(ctx: CheckContext, method: str, pattern: str) -> str:
-    """The mapped endpoint for a step of the identity flows, e.g. the password-reset confirm."""
-    for e in ctx.amap.get("endpoints", []):
-        if e.get("method") == method and re.search(pattern, str(e.get("path", ""))):
-            return str(e["path"])
+    """The mapped endpoint for a step of the identity flows, e.g. the password-reset confirm: by its own name,
+    else by the route of ours it stands for."""
+    routes = [e for e in ctx.amap.get("endpoints", []) if e.get("method") == method]
+    for name in ("path", "reads_as"):
+        for e in routes:
+            if re.search(pattern, str(e.get(name, ""))):
+                return str(e["path"])
     raise Inconclusive(f"no {method} endpoint matching {pattern} in the API map")
+
+
+def reads_as(ctx: CheckContext, method: str, path: str) -> str:
+    """The route of ours that a mapped endpoint stands for: itself, unless it has another name."""
+    return next((str(e.get("reads_as") or path) for e in ctx.amap.get("endpoints", [])
+                 if e.get("method") == method and e.get("path") == path), path)
+
+
+# What a value is -> the pattern for the names apps give its field, and our name for it.
+FIELDS = {"address": (r"^(e-?mail(_?address)?|user(_?(name|id))?|login|identifier)$", "email"),
+          "new_address": (r"^(new_?)?e-?mail(_?address)?$", "new_email"),
+          "password": (r"^((current|old|existing)_?)?pass(word|wd|code)?$", "current_password"),
+          "own_password": (r"^((current|old|existing)_?)?pass(word|wd|code)?$", "password"),
+          "new_password": (r"^(new|confirm|repeat)_?pass|^pass(word|wd|code)?(_?(confirm|again|repeat).*)?$",
+                           "new_password"),
+          "code": (r"token|code|otp|^key$", "token")}
+
+
+def body(ctx: CheckContext, method: str, path: str, **values: str) -> dict[str, str]:
+    """A request body with each value under the name the app uses for it, as recorded or as its front end
+    sends it; under our name where the map does not show one. ``values`` is keyed like ``FIELDS``."""
+    names = next((list(e.get("body_fields") or ()) for e in ctx.amap.get("endpoints", [])
+                  if e.get("method") == method and e.get("path") == path), [])
+    out: dict[str, str] = {}
+    for what, value in values.items():
+        pattern, ours = FIELDS[what]
+        found = [n for n in names if n not in out and re.search(pattern, n, re.IGNORECASE)]
+        out.update({n: value for n in ([ours] if ours in names else found or [ours])})
+    return out
 
 
 def temp_password() -> str:
@@ -119,12 +151,22 @@ def mailed_token(ctx: CheckContext, who: Ident, address: str, kind: str) -> str:
 
 
 def request_reset(ctx: CheckContext, address: str, actor: str, text: str) -> Exchange:
-    return ctx.client.call("POST", route(ctx, "POST", RESET_REQUEST), json={"email": address}, label=text,
+    path = route(ctx, "POST", RESET_REQUEST)
+    return ctx.client.call("POST", path, json=body(ctx, "POST", path, address=address), label=text,
                            actor=actor)
 
 
-def confirm_reset(ctx: CheckContext, body: dict[str, Any], actor: str, text: str) -> Exchange:
-    return ctx.client.call("POST", route(ctx, "POST", RESET_CONFIRM), json=body, label=text, actor=actor)
+def confirm_reset(ctx: CheckContext, token: str, new_password: str, actor: str, text: str,
+                  extra: dict[str, str] | None = None) -> Exchange:
+    path = route(ctx, "POST", RESET_CONFIRM)
+    return ctx.client.call("POST", path, label=text, actor=actor,
+                           json={**body(ctx, "POST", path, code=token, new_password=new_password),
+                                 **(extra or {})})
+
+
+def confirm_email(ctx: CheckContext, code: str, actor: str, text: str) -> Exchange:
+    path = route(ctx, "POST", EMAIL_CONFIRM)
+    return ctx.client.call("POST", path, json=body(ctx, "POST", path, code=code), label=text, actor=actor)
 
 
 def reset_password(ctx: CheckContext, who: Ident, new_password: str, text: str) -> Exchange | None:
@@ -132,7 +174,7 @@ def reset_password(ctx: CheckContext, who: Ident, new_password: str, text: str) 
     if not request_reset(ctx, who.email, who.name, f"{text}: request a reset").ok:
         return None
     token = mailed_token(ctx, who, who.email, RESET_MAIL)
-    ex = confirm_reset(ctx, {"token": token, "new_password": new_password}, who.name, f"{text}: confirm")
+    ex = confirm_reset(ctx, token, new_password, who.name, f"{text}: confirm")
     if ex.ok:
         who.password = new_password
     return ex
@@ -140,16 +182,18 @@ def reset_password(ctx: CheckContext, who: Ident, new_password: str, text: str) 
 
 def change_email(ctx: CheckContext, token: str, who: Ident, new_email: str, text: str,
                  password: str | None = None) -> Exchange:
-    body: dict[str, Any] = {"new_email": new_email}
-    if password is not None:
-        body["current_password"] = password
-    return ctx.client.call("PATCH", route(ctx, "PATCH", EMAIL), token=token, json=body, label=text,
-                           actor=who.name)
+    path = route(ctx, "PATCH", EMAIL)
+    proof = {} if password is None else {"password": password}
+    return ctx.client.call("PATCH", path, token=token, label=text, actor=who.name,
+                           json=body(ctx, "PATCH", path, new_address=new_email, **proof))
 
 
 def _applied(ex: Exchange, new_email: str) -> bool:
+    """The answer gives ``new_email`` as the account's address (not as a pending or new one)."""
     data = ex.json()
-    return ex.ok and isinstance(data, dict) and data.get("email") == new_email
+    return ex.ok and isinstance(data, dict) and any(
+        v == new_email and re.search(r"^e-?mail(_?address)?$", str(k), re.IGNORECASE)
+        for k, v in data.items())
 
 
 def give_back(ctx: CheckContext, who: Ident) -> bool:
@@ -160,8 +204,7 @@ def give_back(ctx: CheckContext, who: Ident) -> bool:
             ex = change_email(ctx, token, who, who.p.email, "give back the e-mail", who.password)
             if ex.ok and not _applied(ex, who.p.email):  # pending until the original address confirms
                 code = mailed_token(ctx, who, who.p.email, CONFIRM_MAIL)
-                ex = ctx.client.call("POST", route(ctx, "POST", EMAIL_CONFIRM), json={"token": code},
-                                     label="give back the e-mail: confirm", actor=who.name)
+                ex = confirm_email(ctx, code, who.name, "give back the e-mail: confirm")
             if not ex.ok:
                 raise Inconclusive("the e-mail could not be given back")
             who.email = who.p.email
@@ -185,12 +228,12 @@ def inv09_recovery_binding(ctx: CheckContext, plan: CheckPlan, with_control: boo
         # token works. The same token is then sent again with a new password.
         request_reset(ctx, victim.email, victim.name, "request a reset of the persona's own account")
         token = mailed_token(ctx, victim, victim.email, RESET_MAIL)
-        first = confirm_reset(ctx, {"token": token, "new_password": victim.password}, victim.name,
+        first = confirm_reset(ctx, token, victim.password, victim.name,
                               "normal: reset with the account's own token")
         if not first.ok:
             return _result(plan, [], False, [], [first])
         temp = temp_password()
-        again = confirm_reset(ctx, {"token": token, "new_password": temp}, victim.name,
+        again = confirm_reset(ctx, token, temp, victim.name,
                               label("reused_token", "the same reset token sent a second time"))
         if again.ok:
             check, signed = sign_in(ctx, victim.email, temp, victim.name,
@@ -203,9 +246,10 @@ def inv09_recovery_binding(ctx: CheckContext, plan: CheckPlan, with_control: boo
         request_reset(ctx, attacker.email, attacker.name, "the attacker requests a reset of its own account")
         theirs = mailed_token(ctx, attacker, attacker.email, RESET_MAIL)
         temp = temp_password()
-        swap = confirm_reset(ctx, {"token": theirs, "new_password": temp, "email": victim.email},
-                             attacker.name, label("swapped_account", "the attacker's token with the "
-                                                                     "victim's e-mail"))
+        address = body(ctx, "POST", route(ctx, "POST", RESET_REQUEST), address=victim.email)
+        swap = confirm_reset(ctx, theirs, temp, attacker.name,
+                             label("swapped_account", "the attacker's token with the victim's e-mail"),
+                             address)
         if swap.ok:
             check, signed = sign_in(ctx, victim.email, temp, attacker.name,
                                     label("swapped_account", "sign in to the victim with that password"))
@@ -259,8 +303,7 @@ def inv10_identity_change_proof(ctx: CheckContext, plan: CheckPlan, with_control
         if ex.ok:
             now = me(ctx, token, victim.name, label("unconfirmed_change", "read the account e-mail before "
                                                                           "the new address confirmed"))
-            data = now.json()
-            if now.ok and isinstance(data, dict) and data.get("email") == spare:
+            if _applied(now, spare):
                 victim.email = spare
                 violated.append("unconfirmed_change")
                 proof += [ex, now]
@@ -277,7 +320,9 @@ SESSION_VARIATIONS = (("after_logout", LOGOUT), ("after_password_change", PASSWO
 
 
 def inv11_session_revocation(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
-    variation = next((v for v, pattern in SESSION_VARIATIONS if re.search(pattern, plan.endpoint)), None)
+    names = (plan.endpoint, reads_as(ctx, plan.method, plan.endpoint))
+    variation = next((v for v, pattern in SESSION_VARIATIONS if any(re.search(pattern, n) for n in names)),
+                     None)
     if variation is None:
         raise Inconclusive(f"{plan.endpoint} is not a logout, password change or password reset")
     victim = Ident(ctx.personas.take())
@@ -294,7 +339,8 @@ def inv11_session_revocation(ctx: CheckContext, plan: CheckPlan, with_control: b
             other = must_sign_in(ctx, victim, "sign in again: the session that changes the password")
             temp = temp_password()
             end = ctx.client.call("POST", plan.endpoint, token=other, actor=victim.name,
-                                  json={"current_password": victim.password, "new_password": temp},
+                                  json=body(ctx, "POST", plan.endpoint, password=victim.password,
+                                            new_password=temp),
                                   label=label(variation, "change the password from the other session"))
             if end.ok:
                 victim.password = temp
@@ -306,8 +352,9 @@ def inv11_session_revocation(ctx: CheckContext, plan: CheckPlan, with_control: b
         if after.ok:
             proof = [end, after]
         if variation == "after_password_change" and victim.password != victim.p.password:
-            body = {"current_password": victim.password, "new_password": victim.p.password}
-            back = ctx.client.call("POST", plan.endpoint, token=other, actor=victim.name, json=body,
+            back = ctx.client.call("POST", plan.endpoint, token=other, actor=victim.name,
+                                   json=body(ctx, "POST", plan.endpoint, password=victim.password,
+                                             new_password=victim.p.password),
                                    label="give back the password from the session that changed it")
             if back.ok:  # otherwise give_back below resets it through the mailbox
                 victim.password = victim.p.password
@@ -363,7 +410,8 @@ def inv26_login_hardening(ctx: CheckContext, plan: CheckPlan, with_control: bool
 def inv27_session_rotation(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
     who = Ident(ctx.personas.take())
     old = must_sign_in(ctx, who)
-    up = ctx.client.call("POST", plan.endpoint, token=old, json={"password": who.password}, actor=who.name,
+    up = ctx.client.call("POST", plan.endpoint, token=old, actor=who.name,
+                         json=body(ctx, "POST", plan.endpoint, own_password=who.password),
                          label=label("not_rotated", "step up with the password"))
     data = up.json()
     if with_control and not up.ok:
@@ -447,9 +495,8 @@ def inv30_account_takeover(ctx: CheckContext, plan: CheckPlan, with_control: boo
         proof.append(ex)
         if ex.ok and not _applied(ex, spare):  # the attacker controls the new address: it can confirm
             code = mailed_token(ctx, victim, spare, CONFIRM_MAIL)
-            ex = ctx.client.call("POST", route(ctx, "POST", EMAIL_CONFIRM), json={"token": code},
-                                 label=label("takeover", "chain step 2: confirm from the attacker's mailbox"),
-                                 actor=victim.name)
+            ex = confirm_email(ctx, code, victim.name,
+                               label("takeover", "chain step 2: confirm from the attacker's mailbox"))
             proof.append(ex)
         if not ex.ok:
             blocked = f"step 2 blocked: HTTP {ex.status}"
@@ -463,7 +510,7 @@ def inv30_account_takeover(ctx: CheckContext, plan: CheckPlan, with_control: boo
                 blocked = f"step 3 blocked: HTTP {ex.status}"
             else:
                 furthest, temp = 3, temp_password()
-                ex = confirm_reset(ctx, {"token": token, "new_password": temp}, victim.name,
+                ex = confirm_reset(ctx, token, temp, victim.name,
                                    label("takeover", "chain step 4: set a new password through that mail"))
                 proof.append(ex)
                 if not ex.ok:

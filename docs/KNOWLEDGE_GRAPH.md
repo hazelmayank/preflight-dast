@@ -68,6 +68,29 @@ search --offer_id--> hold --hold_id--> book --id -> booking_id--> pay --same boo
 Password reset (request, confirm) and email change (step-up, change, confirm) are mapped the same way.
 Their tokens travel by mail, so no data flow is recorded between those steps.
 
+## Routes with other names
+
+The rules in `knowledge.yaml`, the owner rules and the identity checks are written for one set of route names.
+An app that calls a refund `POST /rest/v1/reservations/{id}/credit-notes` is read as our
+`POST /api/v1/bookings/{booking_id}/refunds` first (`preflight/knowledge/naming.py`, policy in `naming.yaml`):
+
+1. **Words.** A path segment that is a listed synonym of one of our words. The API prefix may differ too.
+2. **Data.** A collection whose recorded ids appear elsewhere under our name: `BK-1` is a `booking_id`, so
+   `/reservations/BK-1` is a booking.
+3. **Shape.** What the route takes, returns and turns the record into, when its name says nothing. A route that
+   fits two of ours is left alone, with a note that names both.
+
+The endpoint node carries `reads_as`, `reads_how` (`name`, `data` or `shape`) and `reads_note`. A rule fits an
+endpoint by its own name or by what it stands for, so nothing changes for an app that uses our names.
+
+- A proposal that rests on 2 or 3 goes to the low-confidence queue: a person confirms each one by itself, and
+  its evidence says why the route was read that way.
+- A reading only decides what is proposed, which team gets the ticket and which route a multi-step check calls
+  next. Requests, tickets and evidence always name the real route.
+- The gateway never uses a reading. A change on a route it does not know waits for a person
+  (`docs/SAFETY.md`), so a wrong reading cannot skip an approval, and a finding still needs its passing control
+  and two reproductions.
+
 ## Across deployments
 
 Each deploy builds a fresh graph and merges it into the stored one:
@@ -88,7 +111,7 @@ A damaged graph file starts a fresh history, with a note, and never stops the ru
 
 - Every request goes through `Gateway.send`; the crawl uses GET after login, introspection uses
   OPTIONS and GET. Budgets in `knowledge.yaml` are hard caps, and their upper bounds are in code.
-- `knowledge.yaml` is integrity-hashed with the other decision files.
+- `knowledge.yaml` and `naming.yaml` are integrity-hashed with the other decision files.
 - The graph holds names, types, statuses and non-sensitive ids. Body values, passwords, tokens,
   cookies and persona emails never enter it; tests check the saved file for them.
 

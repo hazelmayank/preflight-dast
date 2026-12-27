@@ -10,12 +10,16 @@ which prior step is required) is never instantiated here; the match is reported 
 reason instead of guessing, because a wrong guess is a false positive. The one exception is a parameter
 the team wrote down in knowledge.yaml: a workflow step's ``requires:`` names the prior steps it needs, and
 ``parameters:`` names the allowed roles of an admin route or the reads to compare with a clean one.
+
+A rule also fits a route that has other names than ours, through what the route stands for (``reads_as``, see
+``knowledge/naming.py``). Where that was worked out from data and not from a listed word, the proposal goes to
+the queue of those a person confirms one by one.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +31,7 @@ from .invariant_schema import CATALOGUE, InvariantCandidate, base_id, instance_i
 from .invariants import Proposal, validate_candidate
 
 RULE_CONFIDENCE = 0.8
+INFERRED_CONFIDENCE = 0.5  # the rule fits what the route was worked out to stand for, not its name
 # Kinds proposed only for endpoints released after the first deploy seen (never on the first deploy, where
 # every endpoint is new). They stay proposed on later deploys, so a release that drops the login check of
 # such an endpoint is caught by the sweep. The anonymous call is issue 5's new-endpoint test.
@@ -37,12 +42,13 @@ NEW_ENDPOINTS_ONLY = frozenset({"anonymous_access"})
 class RuleProposal:
     accepted: list[InvariantCandidate] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)  # {invariant, method, endpoint, reason}
+    unsure: list[str] = field(default_factory=list)  # ids that rest on a route's worked-out meaning
 
 
 def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Iterable[InvariantCandidate],
                        parameters: Mapping[str, tuple[ParamRule, ...]] | None = None) -> RuleProposal:
     """``parameters`` is the ``parameters:`` section of knowledge.yaml."""
-    known = {(e["method"], e["path"]) for e in amap["endpoints"]}
+    known = {(e["method"], e["path"]): str(e.get("reads_as") or e["path"]) for e in amap["endpoints"]}
     covered = {(base_id(c.id), c.method, c.endpoint) for c in taken}
     out = RuleProposal()
     first = graph.deployments[0]["version"] if graph.deployments else None
@@ -61,7 +67,7 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Itera
                 out.skipped.append({**where, "reason": f"{spec.id} cannot drive a {method} request"})
                 continue
             params = supplied(graph, kind, dst, known) or written_down(
-                (parameters or {}).get(inv, ()), str(path), known)
+                (parameters or {}).get(inv, ()), str(path), known, node)
             if missing := [p for p in spec.needs_human if p not in params]:
                 out.skipped.append({**where, "reason": (
                     f"{spec.id} needs {', '.join(missing)}, which the knowledge graph cannot "
@@ -70,13 +76,20 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Itera
             evidence = [f"knowledge.yaml applicability rule {attrs.get('selectors', [])} for {inv}"]
             if params:
                 evidence.append(f"parameters the team wrote down in knowledge.yaml: {params}")
+            if node.get("reads_as"):
+                evidence.append(f"read as {method} {node['reads_as']}: "
+                                f"{node.get('reads_note') or 'its words mean the same (naming.yaml)'}")
+            sure = node.get("reads_how", "name") == "name"
             raw = {"id": instance_id(inv, method, path), "kind": kind, "statement": statement,
-                   "method": method, "endpoint": path, "params": params, "confidence": RULE_CONFIDENCE,
-                   "evidence": evidence}
+                   "method": method, "endpoint": path, "params": params,
+                   "confidence": RULE_CONFIDENCE if sure else INFERRED_CONFIDENCE, "evidence": evidence}
             try:
                 out.accepted.append(validate_candidate(raw, known))
             except ValueError as exc:  # a rule match that does not validate is reported, never run
                 out.skipped.append({**where, "reason": f"invalid: {exc}"})
+                continue
+            if not sure:
+                out.unsure.append(raw["id"])
     return out
 
 
@@ -101,12 +114,14 @@ def settle(proposal: Proposal, rules: RuleProposal) -> dict[str, Any]:
             kept.append(c)
     proposal.accepted = kept + list(ruled.values())
     proposal.sources.update({i: "rules" for i in ruled})
-    proposal.low_confidence_ids = sorted(({*proposal.low_confidence_ids} - {*agreed}) | {*alone})
+    proposal.low_confidence_ids = sorted(({*proposal.low_confidence_ids} - {*agreed}) | {*alone}
+                                         | {*rules.unsure})
     return {"same_as_a_rule": len(agreed), "only_model": alone, "only_rules": len(ruled),
             "rejected": len(proposal.rejected)}
 
 
-def supplied(graph: KnowledgeGraph, kind: str, endpoint: str, known: set[tuple[str, str]]) -> dict[str, Any]:
+def supplied(graph: KnowledgeGraph, kind: str, endpoint: str, known: Container[tuple[str, str]]
+             ) -> dict[str, Any]:
     """Parameters the graph CAN supply because the team wrote them down, not because they were inferred.
 
     valid_transitions: the endpoints of the steps a workflow step ``requires:`` in knowledge.yaml
@@ -123,19 +138,25 @@ def supplied(graph: KnowledgeGraph, kind: str, endpoint: str, known: set[tuple[s
     return {"related_endpoints": sorted(required)} if required else {}
 
 
-def written_down(rules: Iterable[ParamRule], path: str, known: set[tuple[str, str]]) -> dict[str, Any]:
+def written_down(rules: Iterable[ParamRule], path: str, known: Mapping[tuple[str, str], str],
+                 node: Mapping[str, Any]) -> dict[str, Any]:
     """The parameters of the first ``parameters:`` rule whose path matches. ``related_paths`` become the
-    mapped reads that match them; a rule that finds none supplies nothing, so the check is skipped."""
+    mapped reads that match them; a rule that finds none supplies nothing, so the check is skipped.
+
+    ``known`` gives each mapped route with what it stands for; ``node`` is the endpoint in the graph. A match
+    on either name counts, and the parameters always name the real route and its own path parameter."""
+    ours, names = str(node.get("reads_as") or path), node.get("reads_params") or {}
     for rule in rules:
-        if not re.search(rule.path, path):
+        if not re.search(rule.path, path) and not re.search(rule.path, ours):
             continue
         out: dict[str, Any] = {}
         if rule.allowed_roles:
             out["allowed_roles"] = list(rule.allowed_roles)
-        if rule.tenant_param and f"{{{rule.tenant_param}}}" in path:
-            out["tenant_param"] = rule.tenant_param
-        related = sorted(p for m, p in known if m == "GET" and p != path
-                         and any(re.search(r, p) for r in rule.related_paths))
+        tenant = names.get(rule.tenant_param, rule.tenant_param)
+        if tenant and f"{{{tenant}}}" in path:
+            out["tenant_param"] = tenant
+        related = sorted(p for (m, p), reads in known.items() if m == "GET" and p != path
+                         and any(re.search(r, p) or re.search(r, reads) for r in rule.related_paths))
         if related:
             out["related_endpoints"] = related
         return out

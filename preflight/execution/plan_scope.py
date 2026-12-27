@@ -1,10 +1,10 @@
 """What one check plan asks a person to approve at once: its plan approval request.
 
 Everything comes from trusted sources: the check registry (which check, its variations, how often it replays
-the journey and sends the step under test), the recorded journeys (which earlier steps the step under test
-needs), the test-account config (which personas) and the gateway's reserved-action policy (which of those
-requests are reserved). Nothing comes from the LLM or from target responses: the plan only names the
-check kind, method and endpoint of an invariant a person confirmed.
+the journey and sends the step under test, which other routes it calls), the recorded journeys (which earlier
+steps the step under test needs), the test-account config (which personas) and the gateway's reserved-action
+policy (which of those requests are reserved). Nothing comes from the LLM or from target responses: the plan
+only names the check kind, method and endpoint of an invariant a person confirmed.
 
 The gateway re-derives the rule of every endpoint, caps the budget and the lifetime, and decides per request
 whether the approval covers it. Anything outside it is still held for a single-request approval.
@@ -13,6 +13,7 @@ whether the approval covers it. Anything outside it is still held for a single-r
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -20,8 +21,9 @@ from preflight.discovery.invariant_schema import CATALOGUE, CheckPlan, base_id
 
 from .checks import ROLE_RANK
 from .client import Inconclusive
+from .identity_checks import reads_as, route
 from .oracle import Account, CheckContext
-from .registry import CheckSpec, check_for
+from .registry import CheckSpec, Send, check_for
 from .surface_checks import WEBHOOK_ACTOR
 
 
@@ -71,6 +73,44 @@ def _budget(spec: CheckSpec, plan: CheckPlan, setup: int, target: int, trials: i
     return sum(spec.replays[t] * setup + spec.target_sends[t] * target for t in range(trials))
 
 
+def _route(ctx: CheckContext, plan: CheckPlan, s: Send) -> tuple[str, str] | None:
+    """The mapped route of one of a check's own requests, or None when the app has none."""
+    method = s.method or plan.method
+    if s.when and not re.search(s.when, reads_as(ctx, plan.method, plan.endpoint)):
+        return None
+    if not s.path:
+        return method, plan.endpoint
+    try:
+        return method, route(ctx, method, s.path.replace("{target}", re.escape(plan.endpoint)))
+    except Inconclusive:
+        return None
+
+
+def _senders(ctx: CheckContext, who: str, trials: int) -> set[str]:
+    if who in ("agent", "admin"):
+        found = next((a for a in ctx.accounts if a.role == who), ctx.accounts[0] if ctx.accounts else None)
+        return {found.name} if found else set()
+    if who == "lockout":
+        return set(ctx.personas.upcoming("lockout", trials))
+    attacker = {ctx.personas.attacker.name} if ctx.personas.attacker else set()
+    return attacker | set(ctx.personas.upcoming("general", trials))
+
+
+def _own_requests(ctx: CheckContext, plan: CheckPlan, spec: CheckSpec, trials: int
+                  ) -> tuple[list[dict[str, Any]], set[str], int]:
+    """The held requests a check makes outside any journey: their routes, who sends them and how many."""
+    routes: dict[tuple[str, str], None] = {}
+    senders: set[str] = set()
+    most = 0
+    for s in spec.sends:
+        where = _route(ctx, plan, s)
+        if where and ctx.client.gw.reserved.match(*where):
+            routes[where] = None
+            senders |= _senders(ctx, s.who, trials)
+            most += s.most * trials
+    return [{"method": m, "template": t, "example_body": None} for m, t in routes], senders, most
+
+
 def plan_request(ctx: CheckContext, plan: CheckPlan, trials: int) -> dict[str, Any] | None:
     """The binding to ask for when ``plan`` runs ``trials`` trials (2 for a verification, 1 for a retest),
     or None when none of its requests is reserved."""
@@ -81,7 +121,8 @@ def plan_request(ctx: CheckContext, plan: CheckPlan, trials: int) -> dict[str, A
     setup, session, example = 0, None, None
     if any(spec.replays) and ctx.flow is not None:
         try:
-            idx = ctx.flow.find(plan.method, plan.endpoint)
+            last = ("POST", route(ctx, "POST", spec.setup)) if spec.setup else (plan.method, plan.endpoint)
+            idx = ctx.flow.find(*last)
         except Inconclusive:
             idx = None
         if idx is not None:
@@ -89,17 +130,20 @@ def plan_request(ctx: CheckContext, plan: CheckPlan, trials: int) -> dict[str, A
             session, example = target.session, target.body
             for i in ctx.flow.closure(idx):
                 s = ctx.flow.steps[i]
-                if i != idx and reserved(s.method, s.template):
+                if (i != idx or spec.setup) and reserved(s.method, s.template):
                     endpoints.append({"method": s.method, "template": s.template, "example_body": s.body})
                     personas.add(s.session or "")
                     setup += 1
-    target_reserved = reserved(plan.method, plan.endpoint) is not None
+    own, senders, most = _own_requests(ctx, plan, spec, trials)
+    endpoints += own
+    personas |= senders
+    target_reserved = not spec.sends and reserved(plan.method, plan.endpoint) is not None
     if target_reserved:
         endpoints.append({"method": plan.method, "template": plan.endpoint, "example_body": example})
         personas |= _target_personas(ctx, plan, session)
     if not endpoints:
         return None
-    budget = _budget(spec, plan, setup, int(target_reserved), trials)
+    budget = _budget(spec, plan, setup, int(target_reserved), trials) + most
     return {"version": ctx.version, "check": f"{spec.id} {spec.kind}",
             "label": CATALOGUE.get(base_id(plan.invariant_id), ("", plan.invariant_id))[1],
             "endpoints": endpoints, "personas": sorted(personas - {""}), "budget": budget,

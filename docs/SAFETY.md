@@ -187,7 +187,8 @@ The binding is fixed when the gateway files the request and shown on the card:
 - a lifetime, at most 15 minutes from the grant (`PLAN_APPROVAL_MAX_TTL_S`), even if
   `approval_ttl_seconds` is longer.
 
-The agent's request is derived from the check registry (`replays`, `target_sends`, variations), the recorded
+The agent's request is derived from the check registry (`replays`, `target_sends`, variations, and in `sends`
+the routes a check calls outside any journey, such as the reset request of an identity check), the recorded
 journey of the step under test and the account config (`execution/plan_scope.py`), never from LLM output or
 target responses. The gateway covers a reserved request only when the plan approval is granted, the request
 names the same plan, has no query string, its method and path match an approved template exactly (each

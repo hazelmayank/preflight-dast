@@ -98,3 +98,16 @@ def test_ticket_contents_dedupe_and_history(tmp_path):
     assert "Suggested fix" in md and "History" in md and "payments-team" in md
     with pytest.raises(KeyError):
         store.get("nope")
+
+
+def test_a_route_with_another_name_goes_to_the_team_of_the_route_it_stands_for():
+    path = "/rest/v1/reservations/{reservation_id}/credit-notes"
+    f = finding(endpoint=path)
+    assert triage([f])[0].owner["confidence"] == "low"
+    reads = {f"POST {path}": "/api/v1/bookings/{booking_id}/refunds"}
+    got = triage([f], reads=reads)[0]
+    assert (got.owner["team"], got.owner["confidence"]) == ("payments-team", "high")
+    assert got.finding.endpoint == path and path in got.dedupe_key  # the ticket names the real route
+    f = finding("unsigned_webhook", "INV-14", endpoint="/callbacks/vendor")
+    tri = triage([f], reads={"POST /callbacks/vendor": "/webhooks/supplier"})[0]
+    assert "touches the supplier integration" in tri.severity_reasons

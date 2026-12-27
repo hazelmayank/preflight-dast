@@ -133,7 +133,7 @@ def build(labels: list[Label], ctx: Context) -> dict[str, Any]:
             "fields_seen_on": None if node.get("response_fields") else seen.get("seen_on"),
             "current_version": current, "differences": diffs,
             "checks": [{"id": c["id"], "kind": c["kind"], "status": c["status"]} for c in checks],
-            "owner": ticket_owner(path, ctx.services),  # the same owner a ticket gets
+            "owner": ticket_owner(path, ctx.services, node.get("reads_as", "")),  # the owner a ticket gets
             "recommendation": recommend(lab.label, anon, sensitive, current),
             "found_by": sorted(ctx.found_by.get(lab.endpoint, ())),
             "older_bundles": ctx.dropped.get(lab.endpoint, []),

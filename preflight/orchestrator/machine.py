@@ -628,7 +628,7 @@ class Orchestrator:
                     self._mark("first_finding_changed_endpoint")
                 self._to("REPORTING", f"{inv}: violated twice with a passing control; filing a ticket")
                 for tri in triage([verdict.finding], services=self._services, actors=self._actors(),
-                                  labels=self._labels(), past=self.past):
+                                  labels=self._labels(), past=self.past, reads=self._reads()):
                     self.tickets.file(tri, plan, version, time.time() - self.t_detect)
             if verdict.status in ("confirmed", "rejected"):
                 self._settle(inv, verdict.finding.causes if verdict.finding else [], version)
@@ -678,6 +678,11 @@ class Orchestrator:
         journey names the e-mail that signed in; an identity check names its persona."""
         return {key: {"tenant": a.tenant, "role": a.role} for a in [*self.cfg.accounts, *self.cfg.personas]
                 for key in (a.name, a.email)}
+
+    def _reads(self) -> dict[str, str]:
+        """The route of ours that each route with another name stands for."""
+        nodes = self.graph.of_kind("endpoint").values() if self.graph else ()
+        return {f"{n['method']} {n['path']}": n["reads_as"] for n in nodes if n.get("reads_as")}
 
     def _labels(self) -> dict[str, str]:
         return {lab.endpoint: lab.label for lab in self.recon.labels} if self.recon else {}

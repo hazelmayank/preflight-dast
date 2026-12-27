@@ -1,0 +1,108 @@
+# How a route under other names is read. Our rules (knowledge.yaml), the owner rules and the identity checks are
+# written against one set of route names, such as POST /api/v1/bookings/{booking_id}/refunds. An app that calls
+# it POST /rest/v1/reservations/{id}/credit-notes is read as that route first, in this order:
+#   1. words   a path segment that is a listed synonym of one of our words;
+#   2. data    a collection whose recorded ids appear elsewhere as ours: BK-1 is a booking_id, so
+#              /reservations/BK-1 is /bookings/BK-1. Learned from the recorded traffic, no list needed;
+#   3. shapes  what a route takes, returns and turns a record into, when its name still says nothing.
+# A reading only decides which checks are proposed. A person confirms each one that rests on 2 or 3, every check
+# still needs its passing control and two reproductions, and the gateway never uses a reading.
+
+# Leading segments that only say "this is the API". Any other segment that stands before the version on at least
+# half of the routes counts as one too.
+roots: [api, rest, rpc, svc, service, services, gateway, public, app]
+# First segments that stay outside the API prefix.
+outside: [webhooks, internal]
+
+# Our word: other words for the same thing. "-", "_", capitals and singular or plural make no difference. A
+# synonym may stand for one word only; a word with several meanings in APIs (account, issue, start) is left out.
+words:
+  auth: [authentication, authn, session, identity, iam, sso]
+  login: [signin, sign-in, log-in, logon]
+  logout: [signout, sign-out, log-out, logoff]
+  me: [whoami, myself, self, current-user]
+  password: [passwd, passcode]
+  password-reset: [reset-password, forgot-password, forgotten-password, password-recovery, recover-password]
+  request: []
+  confirm: [confirmation, verify, verification]
+  step-up: [stepup, reauth, reauthenticate, re-authenticate, elevate]
+  continue: [forward, goto]
+  redirect: []
+  return: []
+  agency: [company, organisation, organization, org]
+  profile: [my-account]
+  email: [e-mail, mail, email-address, mail-address]
+  notices: [announcement]
+  templates: [layout, mail-template, email-template]
+  preview: [render]
+  search: [find, lookup, query, availability]
+  holds: [block, quote, cart, basket]
+  bookings: [reservation, order, trip, itinerary]
+  pay: [payment, settle, settlement, capture, charge, checkout]
+  ticket: [ticketing, e-ticket, eticket, issue-ticket]
+  cancel: [cancellation, void, annul]
+  refunds: [credit-note, reimbursement, chargeback, money-back]
+  coupon: [promo, promo-code, promotion, voucher, discount, discount-code]
+  rebook: [reschedule, exchange, reissue]
+  invoices: [bill, receipt, statement]
+  customers: [traveller, traveler, passenger, guest, client, contact]
+  documents: [file, attachment, upload, scan]
+  pnr: [record-locator, locator]
+  users: [staff, employee, member, colleague]
+  tenants: []
+  admin: [backoffice, back-office, administration, manage, management, superuser]
+  wallet: [fund, balance, purse, credit-line]
+  payouts: [withdrawal, withdraw, disbursement, cash-out]
+  supplier: []
+  suppliers: [vendor, provider]
+  test-connection: [check-connection, connection-test, ping]
+  webhooks: [hook, callback]
+  partner: [affiliate, reseller, third-party]
+  token: [access-token, access-key, api-key]
+  internal: [private]
+  debug: [diagnostic, diag]
+  config: [configuration, setting]
+
+# What a route does, from recorded traffic and the front-end code. Patterns are searched in field names, without
+# regard to case. A route has to fit exactly one of our routes; two that fit are left for a person.
+#   takes / returns   every pattern needs a field in the request body / the response
+#   only              the request body has no other field
+#   not_returns       no response field matches
+#   becomes           the status or state in the response afterwards
+#   query             a query parameter
+#   signed_in         recorded with (true) or without (false) a login
+#   new_record        the response is another record than the one in the path
+shapes:
+  - {route: POST /holds, takes: ['(offer|room|fare|flight|product|item|sku)_?id$',
+     '^(nights|pax|guests|qty|quantity|seats|passengers|rooms)$'], returns: ['hold|quote|cart|expires']}
+  - {route: POST /bookings, takes: ['^(hold|block|quote|cart|basket)_?(id|ref|token)$'],
+     returns: ['^(id|booking_?id|reference)$', '^(status|state)$']}
+  - {route: 'POST /bookings/{id}/pay', takes: ['amount|total|price'], returns: ['invoice|receipt|amount_?paid'],
+     not_returns: ['refund_?id']}
+  - {route: 'POST /bookings/{id}/pay', takes: ['amount|total|price'], becomes: '^(paid|captured|settled)$'}
+  - {route: 'POST /bookings/{id}/ticket', takes: [], only: true, returns: ['ticket'], not_returns: ['^id$']}
+  - {route: 'POST /bookings/{id}/cancel', takes: [], becomes: '^(cancell?ed|voided)$'}
+  - {route: 'POST /bookings/{id}/refunds', takes: ['amount|total'], returns: ['refund_?(id|ref)|refunded']}
+  - {route: 'POST /bookings/{id}/coupon', takes: ['^(promo_?|coupon_?|voucher_?|discount_?)?(code|coupon|voucher)$'],
+     returns: ['total|price|discount']}
+  - {route: 'POST /bookings/{id}/rebook', takes: [], returns: ['^id$', '^(status|state)$'], new_record: true}
+  - {route: POST /wallet/payouts, takes: ['amount'], returns: ['balance']}
+  - {route: GET /search, query: '.', returns: ['^(offers|results|hits|rooms|flights|fares|availability)$']}
+  - {route: GET /me, returns: ['^email$', '^(role|roles|permissions|scopes)$'], signed_in: true}
+  - {route: GET /wallet, returns: ['^balance$|^available_?balance$'], signed_in: true}
+  - {route: POST /auth/logout, takes: [], only: true, returns_only: '^(ok|status|success|message|detail)$',
+     signed_in: true}
+  - {route: POST /auth/step-up, takes: ['^(password|passcode|pin|otp)$'], only: true, returns: ['token|session'],
+     signed_in: true}
+  - {route: POST /auth/password-reset/request, takes: ['e-?mail|user_?name|^login$'], only: true, signed_in: false}
+  - {route: POST /auth/password-reset/confirm, takes: ['token|code|otp', '^new_?pass|^password$'], only: true,
+     signed_in: false}
+  - {route: POST /me/password, takes: ['^(current|old)_?pass', '^new_?pass'], only: true}
+  - {route: PATCH /agency/profile/email, takes: ['^new_?e-?mail']}
+  - {route: POST /agency/profile/email/confirm, takes: ['token|code'], only: true, returns: ['e-?mail']}
+  - {route: 'POST /customers/{id}/documents', takes: ['file_?name', 'content|base64|b64|data']}
+  - {route: POST /suppliers/test-connection, takes: ['^(url|uri|endpoint|host|callback_url|webhook_url)$'],
+     only: true}
+  - {route: POST /agency/templates/preview, takes: ['^template$'], only: true}
+  - {route: GET /auth/continue,
+     query: '^(next|redirect(_uri|_url|_to)?|return(_to|_url)?|continue|dest(ination)?|goto)$'}

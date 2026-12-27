@@ -49,6 +49,9 @@ from .checks import (
     inv25_concurrent_refund,
 )
 from .identity_checks import (
+    EMAIL_CONFIRM,
+    RESET_CONFIRM,
+    RESET_REQUEST,
     inv09_recovery_binding,
     inv10_identity_change_proof,
     inv11_session_revocation,
@@ -76,6 +79,18 @@ CheckFn = Callable[[CheckContext, CheckPlan, bool], CheckResult]
 
 
 @dataclass(frozen=True)
+class Send:
+    """State-changing requests a check makes by itself, outside the journey it replays. A plan approval asks
+    for those the gateway holds. On our own app that is none, because they are ordinary there."""
+
+    path: str  # a pattern as in ``identity_checks.route``; empty: the endpoint under test, also ``{target}``
+    most: int  # per trial
+    who: str  # identity: the disposable personas | lockout: those of that share | agent | admin
+    method: str = ""  # empty: that of the endpoint under test
+    when: str = ""  # only when the endpoint under test matches this pattern
+
+
+@dataclass(frozen=True)
 class CheckSpec:
     id: str
     kind: str  # the invariant kind this check tests (CheckPlan.check)
@@ -92,6 +107,8 @@ class CheckSpec:
     run: CheckFn
     replays: tuple[int, int] = (0, 0)  # journey replays: (trial with the control, trial without it)
     target_sends: tuple[int, int] = (2, 1)  # requests to the endpoint under test, per trial
+    sends: tuple[Send, ...] = ()  # when given, these also count the endpoint under test, not target_sends
+    setup: str = ""  # a pattern: the check replays the recorded journey up to and with this step first
 
 
 _SPECS = [
@@ -230,7 +247,8 @@ _SPECS = [
          "CHK-09.v2": "swapped_account: the attacker's own token sent with the victim's e-mail added"},
         "the new password signs in to the account the token was not for, or a second time",
         ("normal reset", "violating confirm", "sign-in with the password it set"), "state_change", (),
-        inv09_recovery_binding),
+        inv09_recovery_binding,
+        sends=(Send("", 5, "identity"), Send(RESET_REQUEST, 4, "identity", "POST"))),
     CheckSpec(
         "CHK-10", "identity_change_proof", "auth_session", ("INV-10",), frozenset({"PATCH"}),
         ("an identity persona with a spare address and its mailbox key",),
@@ -238,14 +256,16 @@ _SPECS = [
         {"CHK-10.v1": "no_fresh_proof: the change without the current password, right after a plain login",
          "CHK-10.v2": "unconfirmed_change: read the account e-mail before the new address confirmed"},
         "the change is accepted without proof, or applied before the new address confirmed it",
-        ("change request", "account read"), "state_change", (), inv10_identity_change_proof),
+        ("change request", "account read"), "state_change", (), inv10_identity_change_proof,
+        sends=(Send("", 4, "identity"), Send(EMAIL_CONFIRM, 2, "identity", "POST"))),
     CheckSpec(
         "CHK-11", "session_revocation", "auth_session", ("INV-11",), frozenset({"POST"}),
         ("an identity persona", "a logout, password-change or password-reset endpoint"),
         "the session works before it is ended",
         {"CHK-11.v1": "after_logout / after_password_change / after_reset (by endpoint): send the old token"},
         "the old session token still works", ("the ending request", "the old token accepted"),
-        "state_change", (), inv11_session_revocation),
+        "state_change", (), inv11_session_revocation,
+        sends=(Send("", 2, "identity"), Send(RESET_REQUEST, 1, "identity", "POST", when=RESET_CONFIRM))),
     CheckSpec(
         "CHK-26", "login_hardening", "auth_session", ("INV-26",), frozenset({"POST"}),
         ("identity personas, one from the lockout share",),
@@ -253,25 +273,26 @@ _SPECS = [
         {"CHK-26.v1": "enumeration: one wrong password for an unknown and for a real address",
          "CHK-26.v2": "no_lockout: 5 wrong passwords then the right one (at most 6 attempts)"},
         "the two answers differ, or the right password still signs in after the failures",
-        ("both login answers", "the sign-in after the failures"), "read", (), inv26_login_hardening),
+        ("both login answers", "the sign-in after the failures"), "read", (), inv26_login_hardening,
+        sends=(Send("", 3, "identity"), Send("", 6, "lockout"))),
     CheckSpec(
         "CHK-27", "session_rotation", "auth_session", ("INV-27",), frozenset({"POST"}),
         ("an identity persona",), "step-up with the password works",
         {"CHK-27.v1": "not_rotated: compare the session id before and after step-up"},
         "step-up keeps the same session id", ("step-up response",), "state_change", (),
-        inv27_session_rotation),
+        inv27_session_rotation, sends=(Send("", 1, "identity"),)),
     CheckSpec(
         "CHK-28", "reset_token_strength", "auth_session", ("INV-28",), frozenset({"POST"}),
         ("an identity persona with a mailbox key",), "two reset requests each send a token",
         {"CHK-28.v1": "sequential: compare two consecutive tokens of our own persona (never guessed)"},
         "the second token is the first plus a small number", ("second reset request",), "state_change", (),
-        inv28_reset_token_strength),
+        inv28_reset_token_strength, sends=(Send("", 2, "identity"),)),
     CheckSpec(
         "CHK-29", "reset_token_expiry", "auth_session", ("INV-29",), frozenset({"POST"}),
         ("an identity persona with a mailbox key",), "a reset request sends a token",
         {"CHK-29.v1": "no_expiry: read the lifetime the response or the mail states (else inconclusive)"},
         "the stated lifetime is missing, zero or longer than a day", ("reset request",), "state_change", (),
-        inv29_reset_token_expiry),
+        inv29_reset_token_expiry, sends=(Send("", 1, "identity"),)),
     CheckSpec(
         "CHK-30", "account_takeover", "auth_session", ("INV-30",), frozenset({"PATCH"}),
         ("an identity persona with a spare address standing for the attacker's mailbox",),
@@ -279,7 +300,9 @@ _SPECS = [
         {"CHK-30.v1": "takeover: e-mail change without proof, reset mail to the new address, new password, "
                       "sign in"},
         "every step of the chain succeeds; a blocked step ends the chain and is not a finding",
-        ("each step of the chain",), "state_change", (), inv30_account_takeover),
+        ("each step of the chain",), "state_change", (), inv30_account_takeover,
+        sends=(Send("", 2, "identity"), Send(EMAIL_CONFIRM, 2, "identity", "POST"),
+               Send(RESET_REQUEST, 2, "identity", "POST"), Send(RESET_CONFIRM, 2, "identity", "POST"))),
     # -- injection, server side and API hygiene (surface_checks.py) ----------------------------------------
     CheckSpec(
         "CHK-12", "sql_injection", "injection", ("INV-12",), frozenset({"GET"}),
@@ -292,14 +315,15 @@ _SPECS = [
         ("a URL field in the mapped request", "an admin test account"),
         "the endpoint answers for a public address",
         {"CHK-13.v1": "internal_address: a cloud metadata address instead"},
-        "the response carries internal metadata", ("internal-address response",), "read", (), inv13_ssrf),
+        "the response carries internal metadata", ("internal-address response",), "read", (), inv13_ssrf,
+        sends=(Send("", 3, "admin"),)),
     CheckSpec(
         "CHK-14", "unsigned_webhook", "server_side", ("INV-14",), frozenset({"POST"}),
         ("a recorded journey creates a booking", "the supplier callback contract (booking id + status)"),
         "our own new booking is waiting for payment",
         {"CHK-14.v1": "unsigned: a callback marking our booking confirmed, with no signature"},
         "our booking is marked paid without a payment", ("forged callback", "booking read after it"),
-        "money", (), inv14_unsigned_webhook, replays=(1, 1), target_sends=(1, 1)),
+        "money", (), inv14_unsigned_webhook, replays=(1, 1), target_sends=(1, 1), setup=r"/bookings$"),
     CheckSpec(
         "CHK-15", "file_access", "server_side", ("INV-15",), frozenset({"POST"}),
         ("file name, content type and content fields in the mapped request", "an own-tenant record id"),
@@ -307,7 +331,8 @@ _SPECS = [
         {"CHK-15.v1": "content_type: an HTML file declared as text/html",
          "CHK-15.v2": "path_traversal: a PNG whose name climbs out of the upload folder"},
         "the HTML is accepted, or the file is stored outside the upload folder (both deleted afterwards)",
-        ("violating upload",), "state_change", (), inv15_file_access),
+        ("violating upload",), "state_change", (), inv15_file_access,
+        sends=(Send("", 3, "agent"), Send(r"^{target}/\{[^}]+\}$", 3, "agent", "DELETE"))),
     CheckSpec(
         "CHK-16", "error_leak", "api_hygiene", ("INV-16",), frozenset({"GET"}),
         ("an id in the path",), "a well-formed id gets an ordinary answer",
@@ -319,7 +344,7 @@ _SPECS = [
         {"CHK-31.v1": "no_rate_limit: a burst of 5 logins (inside our own rate cap); stop at the first sign "
                       "of a limit"},
         "no 429 and no RateLimit or Retry-After header in the burst (low severity)", ("last login",),
-        "read", (), inv31_rate_limit),
+        "read", (), inv31_rate_limit, sends=(Send("", 5, "identity"),)),
     CheckSpec(
         "CHK-32", "anonymous_access", "access_control", ("INV-32",), frozenset({"GET"}),
         ("an endpoint new in this deploy", "a signed-in call works"), "a signed-in call works",
@@ -334,13 +359,14 @@ _SPECS = [
         "CHK-34", "unsigned_token", "auth_session", ("INV-34",), frozenset({"GET"}),
         ("a token endpoint on the same API",), "the signed token is accepted",
         {"CHK-34.v1": "alg_none: the same claims with alg none and no signature"},
-        "the unsigned token is accepted", ("unsigned-token response",), "read", (), inv34_unsigned_token),
+        "the unsigned token is accepted", ("unsigned-token response",), "read", (), inv34_unsigned_token,
+        sends=(Send(r"/token$", 1, "agent", "POST"),)),
     CheckSpec(
         "CHK-35", "template_injection", "injection", ("INV-35",), frozenset({"POST"}),
         ("a template text field in the mapped request",), "plain text is rendered as sent",
         {"CHK-35.v1": "expression: an arithmetic canary {{7*191}}"},
         "the response holds the result (1337) instead of the text", ("canary response",), "read", (),
-        inv35_template_injection),
+        inv35_template_injection, sends=(Send("", 2, "agent"),)),
 ]
 # Issue 8, API inventory
 _SPECS.append(CheckSpec(
