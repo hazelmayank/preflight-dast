@@ -1,3 +1,4 @@
+import collections
 import contextlib
 import random
 import shutil
@@ -12,18 +13,27 @@ import uvicorn
 from preflight.safety import ceiling, redaction
 
 SAFETY = Path(__file__).resolve().parent.parent / "preflight" / "safety"
+# The ports this process chose last. The UDP twin of each stays bound, so that a second test process passes
+# over it in the time between choosing the port and serving on it (TCP and UDP ports do not collide).
+_CHOSEN: collections.deque[socket.socket] = collections.deque(maxlen=4)
 
 
 def free_port() -> int:
     """A free port from the block the hard ceiling reserves for throwaway test targets. Tried in random
     order: two suites on one machine would otherwise both pick the lowest free port before either binds."""
     for port in random.sample(ceiling.TEST_PORTS, len(ceiling.TEST_PORTS)):
+        claim = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         with socket.socket() as s:
             try:
+                claim.bind(("127.0.0.1", port))
                 s.bind(("127.0.0.1", port))
             except OSError:
+                claim.close()
                 continue
-            return port
+        if len(_CHOSEN) == _CHOSEN.maxlen:
+            _CHOSEN[0].close()
+        _CHOSEN.append(claim)
+        return port
     raise RuntimeError("no free port in the reserved test block")
 
 
