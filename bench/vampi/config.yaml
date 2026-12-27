@@ -1,0 +1,32 @@
+# Run config for VAmPI, a public vulnerable API we did not write (https://github.com/erev0s/VAmPI).
+# Paths are relative to bench/. bench/vampi/run.py writes everything under vampi/data/ on each run.
+target:
+  base_url: http://127.0.0.1:8000
+# How this app signs in and names an owner. This is all Preflight is told about it: no route list, no
+# OpenAPI document, no list of its flaws.
+profile:
+  login_path: /users/v1/login
+  user_field: username
+  token_field: auth_token
+  identity_path: /me               # the login answers with a token only
+  user_id_field: data.username
+  tenant_field: data.username      # every user owns their own data
+  role_field: ""                   # both accounts are ordinary users
+  name_field: data.username
+  owner_field: owner
+  version_path: ""                 # no version endpoint: a change of the start page is a deploy
+inputs:
+  har: vampi/data/journeys.har
+  logs_30d: vampi/data/access.jsonl
+  logs_90d: vampi/data/access.jsonl
+out_dir: ../out/vampi
+recordings_dir: vampi              # not used: there is no recording for this app
+approval_wait_seconds: 60
+confirm_wait_seconds: 60
+poll_seconds: 1
+monitor_timeout_seconds: 60
+plan_approvals: true
+credentials_file: vampi/data/accounts.yaml
+accounts:                          # two ordinary users, each the only member (and so the admin) of a tenant
+  - {name: ann, tenant: ann, role: admin}
+  - {name: bob, tenant: bob, role: admin}
