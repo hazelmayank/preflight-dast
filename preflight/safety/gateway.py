@@ -370,7 +370,10 @@ class Gateway:
         sleep: Callable[[float], None] = time.sleep,
         wall_clock: Callable[[], float] = time.time,
         resolver: Resolver = system_resolver,
+        login_path: str = "",
     ):
+        """``login_path``: the target's login route as the person who wrote the run config named it. A POST to
+        exactly that path is a sign-in, whatever it is called, unless a reserved rule names it."""
         out = Path(out_dir)
         self._clock, self._sleep, self._resolver = clock, sleep, resolver
         self.killswitch = KillSwitch(out / "KILL")
@@ -397,6 +400,7 @@ class Gateway:
             self.killswitch.engage(f"policy refused: {exc}", by="gateway", record=False)
             self.audit.append("policy_refused", detail=str(exc))
             raise
+        self.reserved.login_path = login_path
         self.approvals = ApprovalQueue(out / "approvals.json", self.reserved.ttl_s, wall_clock, self.audit)
         self.plan_approvals = PlanApprovals(out / "plan_approvals.json", wall_clock, self.audit)
         self._sync_chain()
@@ -417,7 +421,8 @@ class Gateway:
                           rate={"start_rps": self.limits.rps, "max_rps": self.limits.max_rps},
                           scope={"hosts": sorted(self.scope.hosts),
                                  "ports": sorted(self.scope.ports),
-                                 "llm_hosts": sorted(self.scope.llm.hosts)})
+                                 "llm_hosts": sorted(self.scope.llm.hosts)},
+                          login_path=login_path)
 
     def _load_policies(self, scope: Path, limits: Path, reserved: Path) -> Limits:
         """Read, hash and validate every policy file. Returns the LLM channel's limits."""

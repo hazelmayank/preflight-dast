@@ -16,9 +16,10 @@ Everything the agent sends passes `Gateway.send` in `preflight/safety/gateway.py
 5. Header rules (no `Host`, method-override or request-smuggling headers) and size caps for URL, headers
    and body.
 6. Idempotency key, if given: a key is transmitted at most once. See below.
-7. Reserved actions (payment, cancellation, refund, role change, supplier callback): held until a human
+7. Reserved actions (payment, cancellation, refund, payout, role change, supplier callback) and every
+   POST, PUT, PATCH or DELETE whose route the policy does not list as ordinary: held until a human
    approves that exact request, or a plan approval a human granted covers it (see "Plan approvals").
-   Matched on the decoded path, so `/%70ay` is held like `/pay`.
+   Matched on the decoded path, so `/%70ay` is held like `/pay`. See "Which changes need a person".
 8. Concurrency slot, token bucket (default 5 rps, burst 10; waits above `max_wait_seconds` are refused)
    and health backoff (exponential on p90 latency or 5xx rate; 4xx never counts, because security tests
    expect them). All waits are sliced, so a kill during a wait stops the send.
@@ -111,8 +112,11 @@ instead. ZAP is run separately, against the same synthetic target, only as a com
 - The ceiling is Python code. It stops configuration and in-memory changes, not someone who can edit the
   source before a run. The same is true of policy files edited between runs: their hashes are recorded at
   start-up, but there is no list of approved hashes to compare with.
-- The ceiling covers destinations and limits, not the approval rules. Removing a rule from
-  `reserved_actions.yaml` before a run removes that approval. `test_no_auto_approve.py` checks the shipped file.
+- The ceiling covers destinations and limits, not the approval rules. Adding a route to `ordinary` in
+  `reserved_actions.yaml` before a run removes that approval, unless a `reserved` rule also matches it.
+  `test_approval.py` and `test_no_auto_approve.py` check the shipped file.
+- A GET that changes state is not held; the policy goes by method. An `ordinary` route is matched by name
+  too, so an app where `POST /holds` moves money would need its own policy file.
 - Someone who can rewrite both `audit.jsonl` and `audit.jsonl.head` while no run is active can forge the
   log. Detecting that needs a signing key or a remote copy.
 - The control room has no login. It listens on this computer only and refuses a decision sent from another
@@ -146,6 +150,24 @@ a real bug found by the double-refund check).
 
 Each approval card (control room and `approval list`) shows what is approved: method, path, persona, the
 redacted body, the amount and the check label, besides the rule.
+
+## Which changes need a person
+
+`reserved_actions.yaml` decides, in this order:
+
+1. A `reserved` rule matches: held under that rule's name, for example `refund`.
+2. The request changes state and its route is in the `ordinary` list: sent without a person.
+3. The request changes state and nothing matched: held as `unrecognised_change`.
+4. Anything else (GET, HEAD, OPTIONS): sent.
+
+Until 2026-12-27 the third case was sent without a person, so on an app that calls a refund `/credit-notes`
+the approval depended on the route name. Now an unknown name costs a click.
+
+An `ordinary` entry is a method and the end of a path in plain text, such as `POST /bookings/*/coupon`, where
+`*` is one segment. It never covers a path below it. A list that is missing or empty holds every change.
+One route outside the list is ordinary too: a POST to exactly the `profile.login_path` of the run config, so an
+app may call its login anything. The path is on the audit log (`gateway_start`), and a `reserved` rule still
+wins over it.
 
 ## Plan approvals
 

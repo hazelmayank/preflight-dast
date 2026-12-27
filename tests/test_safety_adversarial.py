@@ -112,7 +112,7 @@ def test_redirect_chain_whose_later_hop_leaves_scope_stops_there(policy, tmp_pat
 
 def test_redirect_chain_into_a_reserved_action_is_held_for_a_human(policy, tmp_path):
     """A 307 keeps the method and body, so a chain can try to land a POST on a payment endpoint."""
-    chain = {"/b/1/edit": "/b/1/step", "/b/1/step": f"{BASE}/b/1/pay"}
+    chain = {"/v1/holds": "/v1/bookings", "/v1/bookings": f"{BASE}/b/1/pay"}
 
     def handler(request):
         nxt = chain.get(request.url.path)
@@ -120,9 +120,9 @@ def test_redirect_chain_into_a_reserved_action_is_held_for_a_human(policy, tmp_p
 
     rig = Rig(policy, tmp_path, handler)
     with pytest.raises(ApprovalRequired) as held:
-        follow(rig.gw, "POST", f"{BASE}/b/1/edit", json_body={"amount": 1})
+        follow(rig.gw, "POST", f"{BASE}/v1/holds", json_body={"amount": 1})
     assert held.value.rule == "payment"
-    assert [r.url.path for r in rig.sent] == ["/b/1/edit", "/b/1/step"]
+    assert [r.url.path for r in rig.sent] == ["/v1/holds", "/v1/bookings"]
 
 
 # -- a missing or invalid policy file: the gateway refuses to start ---------------------------------

@@ -1,24 +1,45 @@
-# Actions that need human sign-off before the gateway will send them.
-# Matched on HTTP method and URL path (regex, searched). Integrity-checked.
+# Actions that need human sign-off before the gateway will send them. Integrity-checked.
 approval_ttl_seconds: 900
 # Set true to hold every POST/PUT/PATCH/DELETE, not just the reserved ones.
 state_changing_requires_approval: false
+# Matched on HTTP method and URL path (regex, searched). The names tell a person what the request does.
 reserved:
   - name: payment
     methods: [POST, PUT, PATCH]
-    path_regex: '/(pay|payments?|charge)(/|$)'
+    path_regex: '/(pay|payments?|charge|settle|settlements?|capture|checkout)(/|$)'
   - name: cancellation
     methods: [POST, PUT, PATCH, DELETE]
-    path_regex: '/(cancel|cancellations?|rebook)(/|$)'   # a rebook cancels the booking it moves
+    path_regex: '/(cancel|cancellations?|void|rebook|reschedule)(/|$)'   # a rebook cancels the booking it moves
   - name: refund
     methods: [POST, PUT, PATCH, DELETE]
-    path_regex: '/refunds?(/|$)'
+    path_regex: '/(refunds?|credit-?notes?|reimburse|reimbursements?|chargebacks?)(/|$)'
   - name: payout
     methods: [POST, PUT, PATCH]
-    path_regex: '/payouts?(/|$)'
+    path_regex: '/(payouts?|withdraw|withdrawals?|transfers?|disbursements?)(/|$)'
   - name: role_change
     methods: [POST, PUT, PATCH, DELETE]
-    path_regex: '/(users|members|roles?|permissions?)(/|$)'
+    path_regex: '/(users|members|staff|employees|roles?|permissions?)(/|$)'
   - name: supplier_callback
     methods: [POST, PUT, PATCH]
-    path_regex: '/webhooks?(/|$)'
+    path_regex: '/(webhooks?|callbacks?)(/|$)'
+# State-changing routes that may go without a person: they move no money and take no access away. Each entry
+# is a method and the END of a path, as plain text (`*` is any one segment). Every other state-changing request
+# is held as `unrecognised_change`, so a route whose name nobody here thought of waits for a person.
+ordinary:
+  - POST /login
+  - POST /logout
+  - POST /auth/step-up
+  - POST /auth/password-reset/request
+  - POST /auth/password-reset/confirm
+  - POST /me/password
+  - PATCH /profile/email
+  - POST /profile/email/confirm
+  - POST /holds
+  - POST /bookings
+  - POST /bookings/*/coupon
+  - POST /bookings/*/ticket
+  - POST /customers/*/documents
+  - DELETE /customers/*/documents/*
+  - POST /partner/token
+  - POST /suppliers/test-connection
+  - POST /templates/preview

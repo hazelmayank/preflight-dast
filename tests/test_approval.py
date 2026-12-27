@@ -17,6 +17,63 @@ def test_reserved_matching(policy):
     assert r.match("POST", "/api/v1/holds") is None
 
 
+# The same actions under names this app does not use. A route is held because nobody listed it as ordinary,
+# not because someone guessed its name, so the last group must be held as well.
+@pytest.mark.parametrize("method, path, rule", [
+    ("POST", "/rest/v1/reservations/R-1/settle", "payment"),
+    ("POST", "/rest/v1/reservations/R-1/credit-notes", "refund"),
+    ("POST", "/rest/v1/reservations/R-1/void", "cancellation"),
+    ("POST", "/rest/v1/funds/withdrawals", "payout"),
+    ("PATCH", "/rest/v1/staff/u2", "role_change"),
+    ("POST", "/callbacks/supplier", "supplier_callback"),
+    ("POST", "/rest/v1/reservations/R-1/zorp", "unrecognised_change"),
+    ("DELETE", "/api/v1/bookings/BK-1", "unrecognised_change"),
+    ("PUT", "/api/v1/bookings", "unrecognised_change"),
+    ("POST", "/api/v1/bookings/", "unrecognised_change"),
+    ("POST", "/api/v1/holds/H-1/release", "unrecognised_change"),
+])
+def test_a_state_change_nobody_listed_waits_for_a_person(policy, method, path, rule):
+    assert ReservedActions.from_file(policy / "reserved_actions.yaml").match(method, path) == rule
+
+
+def test_every_state_change_of_the_synthetic_app_is_listed_one_way_or_the_other(policy):
+    """The routes the policy names are the app's own: a new one is held until someone decides about it."""
+    from target import gen_data
+
+    r = ReservedActions.from_file(policy / "reserved_actions.yaml")
+    held = {f"{x['method']} {x['path']}": r.match(x["method"], x["path"])
+            for x in gen_data.router_dump()["routes"] if not x["path"].startswith("/_")}
+    assert "unrecognised_change" not in held.values(), held
+    assert {k for k, v in held.items() if v} == {
+        "PATCH /api/v1/users/{uid}", "POST /api/v1/bookings/{bid}/cancel", "POST /api/v1/bookings/{bid}/pay",
+        "POST /api/v1/bookings/{bid}/rebook", "POST /api/v1/bookings/{bid}/refunds",
+        "POST /api/v1/wallet/payouts", "POST /webhooks/supplier", "POST /webhooks/supplier/v1"}
+
+
+def test_a_policy_with_no_ordinary_list_holds_every_state_change():
+    r = ReservedActions.from_raw({"reserved": [{"name": "payment", "path_regex": "/pay$"}]})
+    assert r.match("POST", "/api/v1/auth/login") == "unrecognised_change"
+    assert r.match("GET", "/api/v1/search") is None
+
+
+@pytest.mark.parametrize("route", [
+    "POST /*", "POST /", "POST", "POST bookings", "POST /bookings/", "POST //bookings", "GET /search",
+    "* /bookings", "POST /bookings.*", "POST /{x}", {"path_regex": "/bookings"}, None,
+])
+def test_an_ordinary_route_that_says_too_much_or_too_little_is_refused(route):
+    raw = {"reserved": [{"name": "payment", "path_regex": "/pay$"}], "ordinary": [route]}
+    with pytest.raises(ValueError, match="ordinary"):
+        ReservedActions.from_raw(raw)
+
+
+def test_reserved_wins_over_ordinary():
+    r = ReservedActions.from_raw({"reserved": [{"name": "payment", "path_regex": "/pay$"}],
+                                  "ordinary": ["POST /pay", "DELETE /documents/*"]})
+    assert r.match("POST", "/b/1/pay") == "payment"
+    assert r.match("DELETE", "/customers/C1/documents/D1") is None
+    assert r.match("DELETE", "/customers/C1/documents") == "unrecognised_change"
+
+
 def _q(tmp_path, now=lambda: 1000.0):
     return ApprovalQueue(tmp_path / "a.json", ttl_s=100, wall_clock=now)
 

@@ -47,7 +47,7 @@ def _record_a_run(base, pol, out):
                  reserved_path=pol / "reserved_actions.yaml")
     gw.send("GET", f"{base}/api/v1/bookings/BK-1001", headers={"Authorization": TOKEN}, actor="acme_agent",
             purpose="INV-02 read")
-    gw.send("POST", f"{base}/api/v1/search", json_body={"city": "GOI", "nights": 2}, actor="acme_agent")
+    gw.send("POST", f"{base}/api/v1/holds", json_body={"city": "GOI", "nights": 2}, actor="acme_agent")
     login = {"email": "a@acme.test", "password": "Pw-123456789"}
     gw.send("POST", f"{base}/api/v1/auth/login", json_body=login, actor="acme_agent")
     with pytest.raises(ApprovalRequired) as held:
@@ -147,10 +147,10 @@ def _send(out, pol, seq, *extra):
 def test_send_replays_one_request_through_the_gateway(live, capsys):
     base, pol, out, seen = live
     _record_a_run(base, pol, out)
-    seq = _seq_of(out, "request", url=f"{base}/api/v1/search")
+    seq = _seq_of(out, "request", url=f"{base}/api/v1/holds")
     before = len(seen)
     assert _send(out, pol, seq, "--by", "Priya Shah") == 0
-    assert seen[before:] == [("POST", "/api/v1/search", None, b'{"city":"GOI","nights":2}')]
+    assert seen[before:] == [("POST", "/api/v1/holds", None, b'{"city":"GOI","nights":2}')]
     last_request = [e for e in AuditLog.iter_entries(out / "audit.jsonl") if e["event"] == "request"][-1]
     assert last_request["data"]["actor"] == "replay by Priya Shah"
     assert f"seq {seq}" in last_request["data"]["purpose"]
@@ -162,8 +162,8 @@ def test_send_needs_a_named_human(live, capsys):
     base, pol, out, seen = live
     _record_a_run(base, pol, out)
     before = len(seen)
-    assert _send(out, pol, _seq_of(out, "request", url=f"{base}/api/v1/search")) == 2
-    assert _send(out, pol, _seq_of(out, "request", url=f"{base}/api/v1/search"), "--by", "agent") == 2
+    assert _send(out, pol, _seq_of(out, "request", url=f"{base}/api/v1/holds")) == 2
+    assert _send(out, pol, _seq_of(out, "request", url=f"{base}/api/v1/holds"), "--by", "agent") == 2
     assert len(seen) == before
 
 
@@ -249,7 +249,7 @@ def test_send_refuses_while_the_kill_switch_is_engaged(live, capsys):
     _record_a_run(base, pol, out)
     (out / "KILL").write_text("{}")
     before = len(seen)
-    assert _send(out, pol, _seq_of(out, "request", url=f"{base}/api/v1/search"), "--by", "Priya Shah") == 2
+    assert _send(out, pol, _seq_of(out, "request", url=f"{base}/api/v1/holds"), "--by", "Priya Shah") == 2
     assert len(seen) == before
 
 
