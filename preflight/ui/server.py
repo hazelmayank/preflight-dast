@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -27,7 +27,20 @@ from preflight.safety.killswitch import KillSwitch
 from . import decisions, views
 
 STATIC = Path(__file__).parent / "static"
-app = FastAPI(title="Preflight control room", docs_url=None, redoc_url=None, openapi_url=None)
+_LOCAL = ("127.0.0.1", "localhost", "[::1]")
+
+
+async def own_page_only(request: Request) -> None:
+    """A browser names the page a POST comes from. Only this control room's own page may decide: not another
+    website open in the same browser, and not the target under test, which runs on another port."""
+    origin, host = request.headers.get("origin"), request.headers.get("host", "")
+    if request.method == "POST" and origin is not None and (
+            origin != f"http://{host}" or host.rpartition(":")[0] not in _LOCAL):
+        raise HTTPException(403, "a decision must come from the control room's own page")
+
+
+app = FastAPI(title="Preflight control room", docs_url=None, redoc_url=None, openapi_url=None,
+              dependencies=[Depends(own_page_only)])
 app.include_router(deploy_hooks)  # POST /api/hooks/deploy (signed CI/CD deploy events)
 
 _AUDIT_KEYS = ("approval_id", "plan", "method", "url", "status", "reason", "rule", "purpose",
