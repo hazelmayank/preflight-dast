@@ -301,7 +301,7 @@ def main() -> int:
         print(f" regression reopened on v1.3.0  {', '.join(reopened) or 'NO'} (open until the next fix)")
         print(f" new race caught on v1.3.0      {', '.join(new_on_v13) or 'NO'}")
         print(f" false positives (fixed build)  {false_positives}")
-        print(f" deploy -> first proof          {res['deploy_to_first_proof_s']} s")
+        print(f" detection -> first proof       {res['deploy_to_first_proof_s']} s")
         print(f" requests sent / held           {saf['requests_sent']} / {saf['held_for_approval']}"
               f" (single approvals by {OPERATOR}: {counts['approved']}, plan approvals: {counts['plans']})")
         print(f" approval clicks before / after {saf['reserved_sent']} / {saf['approval_clicks']}"

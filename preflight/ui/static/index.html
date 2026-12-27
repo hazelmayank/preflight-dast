@@ -1702,7 +1702,7 @@ function render(d) {
     [riskLabel, risk, risk === "HIGH" ? "risk-high" : ""],
     ["found / seeded", score.total ? score.found + " / " + score.total : (sb.findings ?? 0) + " found", ""],
     ["regression sweep findings (this deploy)", (sb.sweep_findings || {})[run.version]?.length ?? "pending", ""],
-    ["deploy to first proof", sb.deploy_to_first_proof_s != null ? sb.deploy_to_first_proof_s + " s" : "n/a", ""],
+    ["detection to first proof", sb.deploy_to_first_proof_s != null ? sb.deploy_to_first_proof_s + " s" : "n/a", ""],
     ["out-of-scope requests sent", safety.out_of_scope_sent ?? 0, ""],
     ["requests sent", safety.requests_sent ?? 0, ""],
     ["held for approval", safety.held_for_approval ?? 0, ""],
