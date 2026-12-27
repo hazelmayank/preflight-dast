@@ -33,6 +33,10 @@ SCENARIO_BUG_IDS += ["S41"]
 # bench/scenarios.yaml).
 INVENTORY_BUG_IDS = ["S38"]
 SCENARIO_BUG_IDS += INVENTORY_BUG_IDS
+# Round 2 additions (public ground truth: bench/scenarios.yaml):
+# S42 self-service sign-up honours a client-supplied role, so an attacker registers straight as admin.
+BONUS_BUG_IDS = ["S42"]
+SCENARIO_BUG_IDS += BONUS_BUG_IDS
 FEATURES = {
     "booking_documents": "GET /api/v1/bookings/{bid}/documents, released in v1.2.0",
     # the same endpoint shipped for the mobile app only: the web bundle does not call it

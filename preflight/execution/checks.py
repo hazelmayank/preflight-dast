@@ -9,6 +9,7 @@ the safety gateway sees every request.
 from __future__ import annotations
 
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -309,6 +310,51 @@ def inv18_mass_assignment(ctx: CheckContext, plan: CheckPlan, with_control: bool
                 field=field_name, restored=restored)
 
 
+# -- INV-36 self-service sign-up never grants a privileged role ---------------------------------
+SIGNUP_ROLE_PATHS = ("role", "user.role", "account.role")  # where a sign-up answer might show the role
+
+
+def _fresh_signup() -> tuple[str, str]:
+    """A disposable synthetic account: a .test address nothing delivers to and a strong password."""
+    return f"signup-{secrets.token_hex(5)}@signup.test", "Pf-" + secrets.token_urlsafe(12) + "9!"
+
+
+def _granted_role(ctx: CheckContext, signup: Exchange, email: str, password: str) -> str | None:
+    """The role the sign-up granted: from its own answer, or by signing in with the new account."""
+    for path in (*SIGNUP_ROLE_PATHS, ctx.profile.role_field):
+        if path and isinstance(role := dig(signup.json(), path), str) and role:
+            return role
+    ex = ctx.call("POST", ctx.profile.login_path, json=ctx.profile.credentials(email, password),
+                  label="sign in as the new account to read its role", actor=email)
+    return (ctx.profile.who(ex.json()).role or None) if ex.ok else None
+
+
+def inv36_signup_privilege(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
+    ranked = sorted({a.role for a in ctx.accounts}, key=lambda r: ROLE_RANK.get(r, 1))
+    low_role, top_role = ranked[0], ranked[-1]
+    if ROLE_RANK.get(top_role, 1) <= ROLE_RANK.get(low_role, 1):
+        raise Inconclusive("the test accounts have only one privilege level, so no role to ask for")
+    field, control_ok, proof = PRIVILEGE_FIELDS[0], None, []
+    if with_control:  # a normal sign-up, asking for no role: the account must come back below the top role
+        email, password = _fresh_signup()
+        # the sign-up carries no credentials: it is an anonymous, public registration (actor left empty)
+        ex = ctx.call(plan.method, plan.endpoint, json=ctx.profile.credentials(email, password),
+                      label="normal: sign up without credentials, asking for no role")
+        role = _granted_role(ctx, ex, email, password)
+        control_ok = ex.ok and role is not None and ROLE_RANK.get(role, 1) < ROLE_RANK.get(top_role, 2)
+        proof = [ex]
+    email, password = _fresh_signup()
+    ex = ctx.call(plan.method, plan.endpoint, json={**ctx.profile.credentials(email, password),
+                                                    field: top_role},
+                  label=f"variation: sign up without credentials, asking for the {top_role} role")
+    role = _granted_role(ctx, ex, email, password)
+    if role is None:
+        raise Inconclusive("the sign-up neither shows the granted role nor lets the new account sign in")
+    escalated = ex.ok and role == top_role  # the client's role was honoured: a privileged account was made
+    return _res(plan, escalated, control_ok, [ex], control=proof, privilege=True,
+                field=field, granted_role=role)
+
+
 # -- INV-19 / INV-20 the server sets the price --------------------------------------------------
 # Field names a client might add to set its own price or margin. A name guess, like parameter mining:
 # the field the server quoted the price in is tried first. One field per request.
@@ -531,6 +577,7 @@ REGISTRY = {
     "ownership_modify": inv07_ownership_modify,
     "no_sensitive_exposure": inv08_no_sensitive_exposure,
     "mass_assignment": inv18_mass_assignment,
+    "signup_privilege": inv36_signup_privilege,
     "client_price_override": inv19_client_price_override,
     "client_markup_override": inv20_client_markup_override,
     "quantity_bounds": inv21_quantity_bounds,

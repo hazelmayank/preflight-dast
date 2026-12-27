@@ -148,8 +148,11 @@ class World:
         self.invoices: dict[str, dict] = {}
         self.refunds: list[dict] = []
         self.uploads: dict[str, dict] = {}  # document id -> metadata of a passport scan (bytes not kept)
+        # Self-service sign-ups awaiting an admin's approval. Isolated on purpose: no other route or check
+        # reads this, so a new route does not change tenant, user or notice behaviour (INV-36).
+        self.signups: dict[str, dict] = {}
         self._seq = {"booking": 3000, "hold": 0, "customer": 100, "ticket": 0, "refund": 0,
-                     "mail": 0, "reset": 482910, "upload": 0}
+                     "mail": 0, "reset": 482910, "upload": 0, "signup": 0}
         self._seed_bookings()
         self.pnrs: dict[str, dict] = {
             "PNR-1002": dict(pnr="PNR-1002", booking_id="BK-1002", tenant_id="T1", passenger="Meera Shah",

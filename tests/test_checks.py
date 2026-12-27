@@ -52,6 +52,9 @@ RULE_PLANS = {
     "INV-23@POST /api/v1/bookings/{booking_id}/rebook": (
         "rebook_consistency", "POST", "/api/v1/bookings/{booking_id}/rebook", {}, "S31"),
     "INV-24@POST /api/v1/wallet/payouts": ("balance_floor", "POST", "/api/v1/wallet/payouts", {}, "S32"),
+    # Round 2: a self-service sign-up that honours a client-supplied role (S42)
+    "INV-36@POST /api/v1/auth/register": (
+        "signup_privilege", "POST", "/api/v1/auth/register", {}, "S42"),
 }
 # Issue 8: the old version that still answers a read with no credentials, which the current one refuses (S16)
 RULE_PLANS["INV-17@GET /api/v0/bookings/{booking_id}"] = (

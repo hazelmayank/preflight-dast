@@ -76,3 +76,9 @@ seeds:
     method: POST
     endpoint: /webhooks/supplier/v1
     kinds: [unsigned_webhook]
+  - id: S42
+    class: access_control
+    title: Self-service sign-up honours a client-supplied role, so an attacker registers as admin
+    method: POST
+    endpoint: /api/v1/auth/register
+    kinds: [signup_privilege]

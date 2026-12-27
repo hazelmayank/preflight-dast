@@ -27,6 +27,7 @@ reserved:
 # is held as `unrecognised_change`, so a route whose name nobody here thought of waits for a person.
 ordinary:
   - POST /login
+  - POST /auth/register   # a self-service trial sign-up: a pending account, no money and no active access
   - POST /logout
   - POST /auth/step-up
   - POST /auth/password-reset/request
