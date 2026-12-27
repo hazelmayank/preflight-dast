@@ -19,7 +19,7 @@ from typing import Any
 from preflight.discovery.invariant_schema import CheckPlan
 
 from .client import Exchange, Inconclusive
-from .identity_checks import label, route, sign_in
+from .identity_checks import label, reads_as, route, sign_in
 from .oracle import Account, CheckContext, CheckResult, fill, first_param
 
 
@@ -354,7 +354,8 @@ def _jwt(obj: Any) -> str | None:
 
 
 def inv34_unsigned_token(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
-    prefix = "/".join(plan.endpoint.split("/")[:4])  # e.g. /api/v1/partner: the token comes from that API
+    ours = reads_as(ctx, plan.method, plan.endpoint)
+    prefix = "/".join(ours.split("/")[:4])  # e.g. /api/v1/partner: the token comes from that API
     issuer = route(ctx, "POST", "^" + re.escape(prefix) + r"/.*token$")
     acct = _agent(ctx)
     got = ctx.call("POST", issuer, token=ctx.login(acct).token, label="get a token for this API",

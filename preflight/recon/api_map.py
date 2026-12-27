@@ -9,7 +9,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from preflight.knowledge.naming import Reader
 
 # Segments that look like ids but are not: API versions (v1), algorithm or encoding names (sha256, md5,
 # utf8) and years (/reports/2026/summary names a period, not a record).
@@ -232,6 +235,7 @@ class ApiMap:
         self.endpoints: dict[str, Endpoint] = {}
         self.journeys: list[dict[str, Any]] = []
         self.path_values = NO_VALUES  # data values in paths, learned from the recorded journeys
+        self.reader: Reader | None = None  # what each route stands for (preflight/knowledge/naming.py)
 
     def endpoint(self, method: str, path: str) -> Endpoint:
         key = f"{method.upper()} {path}"
@@ -243,8 +247,14 @@ class ApiMap:
         return self.endpoints.get(f"{method.upper()} {path}")
 
     def to_dict(self) -> dict[str, Any]:
-        return {"endpoints": [e.to_dict() for _, e in sorted(self.endpoints.items())],
+        return {"endpoints": [{**e.to_dict(), **self._reads_as(e)}
+                              for _, e in sorted(self.endpoints.items())],
                 "journeys": self.journeys}
+
+    def _reads_as(self, e: Endpoint) -> dict[str, str]:
+        """The route of ours that ``e`` stands for, given only when its own name is another."""
+        ours = self.reader.of(e.method, e.path).path if self.reader else e.path
+        return {"reads_as": ours} if ours != e.path else {}
 
     def keys(self) -> set[str]:
         return set(self.endpoints)

@@ -237,6 +237,7 @@ def test_every_decision_file_is_covered_by_the_hash_check(policy, tmp_path):
     hashed = set(start_event["data"]["policy_sha256"])
     assert hashed == {"scope", "limits", "reserved_actions", "ceiling", "sensitive_fields", "llm",
                       "severity", "ownership", "fixes", "knowledge",
+                      "naming",  # which route of ours a route with another name stands for
                       "inventory",  # Issue 8: inventory.yaml, label thresholds and discovery budgets
                       "coverage"}  # what the UI says is not tested
     shipped = {p.stem for p in SAFETY.parent.rglob("*.yaml")}

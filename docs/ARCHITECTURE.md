@@ -88,7 +88,8 @@ endpoint for the mobile app only: just traffic shows it), `ui_banner` (bundle te
 
 Scope, limits and reserved actions (`preflight/safety/*.yaml`), severity and owners
 (`preflight/triage/*.yaml`), sensitive-field rules (`preflight/execution/sensitive_fields.yaml`),
-fixes (`preflight/reporting/fixes.yaml`), LLM routing (`preflight/llm/llm.yaml`).
+which checks fit which route (`preflight/knowledge/knowledge.yaml`) and what other route names mean
+(`preflight/knowledge/naming.yaml`), fixes (`preflight/reporting/fixes.yaml`), LLM routing (`preflight/llm/llm.yaml`).
 
 ## Module Ownership
 

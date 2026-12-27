@@ -37,6 +37,7 @@ from preflight.safety.redaction import is_sensitive_key
 
 from .graph import KnowledgeGraph
 from .inventory import ServiceInventory
+from .naming import Reading
 from .policy import KnowledgePolicy, Selector
 
 CLIENT_SURFACE = frozenset({"js", "har"})
@@ -133,6 +134,7 @@ class _Builder:
             denied = {r: s for r, s in self.denied.get(key, {}).items()
                       if r not in self.allowed.get(key, ())}
             needs, basis, anon, anon_status = self._auth(key, method, path)
+            read = self.ev.amap.reader.of(method, path) if self.ev.amap.reader else None
             intro = self.ev.introspection
             nid = self.g.node(
                 "endpoint", key, method=method, path=path, sources=sorted(src),
@@ -148,7 +150,7 @@ class _Builder:
                 allowed_methods=list(intro.allowed_methods(path) or ()) or None if intro else None,
                 exists=intro.exists(path) if intro else None,
                 agent_forbidden=any(p.search(path) for p in ceiling.FORBIDDEN_TARGET_PATHS),
-                newer_version=newer[key], present=True)
+                newer_version=newer[key], present=True, **_reading(read, path))
             self.g.edge(nid, "requires", self.g.node(
                 "auth", {True: "session", False: "none", None: "unknown"}[needs]), basis=basis)
             self._params(nid, path, e)
@@ -227,9 +229,9 @@ class _Builder:
                                   requires=[f"{wname}.{r}" for r in st.requires])
                 self.g.edge(wid, "has_step", sid, order=order)
                 hits = sorted(k for k, v in present.items()
-                              if v["method"] == st.method and re.search(st.path, v["path"]))
+                              if v["method"] == st.method and _named(st.path, v))
                 for k in hits:
-                    self.g.edge(sid, "maps_to", k)
+                    self.g.edge(sid, "maps_to", k, **_by_reading(re.search(st.path, present[k]["path"])))
                 roles = sorted({r for k in hits for r in present[k]["roles_allowed"]})
                 self.g.nodes[sid].update(roles=roles, mapped=bool(hits))
                 mapped.append(hits)
@@ -267,13 +269,16 @@ class _Builder:
 
     def invariants(self) -> None:
         eps = {k: v for k, v in self.g.of_kind("endpoint").items() if not v["agent_forbidden"]}
-        step_map = {sid[5:]: {d for d, _ in self.g.out(sid, "maps_to")} for sid in self.g.of_kind("step")}
+        maps = {sid[5:]: self.g.out(sid, "maps_to") for sid in self.g.of_kind("step")}
+        step_map = {s: {d for d, _ in hits} for s, hits in maps.items()}
+        named = {s: {d for d, a in hits if not a.get("by_reading")} for s, hits in maps.items()}
         for inv, (kind, statement) in sorted(CATALOGUE.items()):
             iid = self.g.node("invariant", inv, invariant_kind=kind, statement=statement)
-            for idx, sel in enumerate(self.policy.applicability.get(inv, ())):
-                for k, v in eps.items():
-                    if _matches(sel, k, v, step_map):
-                        self.g.edge(iid, "applies_to", k, basis=["rule"], selectors=[idx])
+            rules = self.policy.applicability.get(inv, ())
+            for k, v in eps.items():
+                if fits := [i for i, sel in enumerate(rules) if _matches(sel, k, v, step_map)]:
+                    own = any(_matches(rules[i], k, {**v, "reads_as": None}, named) for i in fits)
+                    self.g.edge(iid, "applies_to", k, basis=["rule"], selectors=fits, **_by_reading(own))
         for inv, method, path in self.ev.confirmed:
             key = f"endpoint:{_ep(method, path)}"
             if f"invariant:{inv}" in self.g.nodes and key in self.g.nodes:
@@ -301,6 +306,24 @@ class _Builder:
                     self.g.edge(cid, "covers", f"dns:{name}")
 
 
+def _reading(read: Reading | None, path: str) -> dict[str, Any]:
+    """What the route stands for, on its node: only for a route that has another name than ours."""
+    if read is None or read.path == path:
+        return {"reads_note": read.why} if read and read.why else {}
+    return {"reads_as": read.path, "reads_how": read.how, "reads_note": read.why,
+            "reads_params": dict(read.params)}
+
+
+def _by_reading(own: Any) -> dict[str, bool]:
+    """Marks an edge that is there only because of what a route stands for, not by the route's own name."""
+    return {} if own else {"by_reading": True}
+
+
+def _named(pattern: str, ep: dict[str, Any]) -> bool:
+    """A rule's path pattern fits the route's own name or the route of ours it stands for."""
+    return bool(re.search(pattern, ep["path"]) or re.search(pattern, ep.get("reads_as") or ep["path"]))
+
+
 def _pairs(obj: Any, out: list | None = None) -> list[tuple[str, Any]]:
     out = [] if out is None else out
     if isinstance(obj, dict):
@@ -325,7 +348,7 @@ def _matches(sel: Selector, key: str, ep: dict[str, Any], step_map: dict[str, se
         return False
     if sel.methods and ep["method"] not in sel.methods:
         return False
-    if sel.path and not re.search(sel.path, ep["path"]):
+    if sel.path and not _named(sel.path, ep):
         return False
     if sel.path_param is not None and bool(path_params(ep["path"])) != sel.path_param:
         return False

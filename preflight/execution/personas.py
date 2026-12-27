@@ -43,6 +43,13 @@ class PersonaPool:
                     return p
         raise Inconclusive(f"no identity-test persona left ({share}): the credentials file needs 'personas:'")
 
+    def upcoming(self, share: str, n: int) -> list[str]:
+        """The names the next ``n`` calls of ``take`` will hand out, for the approval card."""
+        pool = self._shares[share]
+        with self._lock:
+            order = [pool[(self._turn[share] + i) % len(pool)].name for i in range(len(pool))]
+            return [name for name in order if name not in self.set_aside][:n]
+
     def need_attacker(self) -> Persona:
         if self.attacker is None:
             raise Inconclusive("no attacker persona: the credentials file needs 'personas: attacker'")

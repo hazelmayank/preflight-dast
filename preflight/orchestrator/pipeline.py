@@ -9,6 +9,7 @@ from typing import Any
 from preflight.execution.client import ApiClient
 from preflight.inventory.classifier import Label, classify
 from preflight.inventory.openapi_emitter import emit_openapi
+from preflight.knowledge.naming import Reader, load_naming
 from preflight.recon.api_map import ApiMap
 from preflight.recon.har_parser import Step, add_to_map, load_steps
 from preflight.recon.js_parser import add_js_to_map
@@ -48,6 +49,7 @@ def build_map(cfg: Config, client: ApiClient, inventory: InventoryKeeper | None 
     steps = load_steps(cfg.har, skipped, cfg.profile, cfg.roles)
     add_to_map(amap, steps)
     add_logs_to_map(amap, cfg.logs_90d)
+    amap.reader = Reader(amap, steps, load_naming(), cfg.profile.login_path)
     labels = (inventory.classify(amap) if inventory is not None
               else classify(amap, read_logs(cfg.logs_30d, amap.path_values),
                             read_logs(cfg.logs_90d, amap.path_values)))

@@ -25,6 +25,9 @@ jobs:
           python -m bench.score
       - name: Speed gate against bench/baseline.json (max +25%)
         run: python -m bench.ci_gate speed
+      - name: The same app under other route names (at least 25 of 28 planted bugs, no false positive)
+        if: matrix.python-version == '3.12'
+        run: python -m bench.twin --dialect prefix --dialect synonyms --at-least 25
       - name: Docker image build check
         if: matrix.python-version == '3.12'
         run: docker build -t preflight:ci .

@@ -9,9 +9,11 @@ from preflight.discovery.invariant_schema import CheckPlan
 from preflight.execution.client import ApiClient
 from preflight.execution.flow import Flow
 from preflight.execution.oracle import Account, CheckContext
+from preflight.execution.personas import PersonaPool
 from preflight.execution.plan_scope import plan_request
 from preflight.recon.har_parser import load_steps
 from preflight.safety.gateway import Gateway
+from preflight.safety.vault import Persona
 from target import gen_data
 
 BOOKING = "/api/v1/bookings/{booking_id}"
@@ -108,3 +110,69 @@ def test_the_role_check_asks_only_for_the_lowest_role_and_the_admin_who_restores
     req = plan_request(ctx, plan("INV-18@PATCH /api/v1/users/{user_id}", "mass_assignment", "PATCH",
                                  "/api/v1/users/{user_id}"), trials=2)
     assert shape(req) == ([("PATCH", "/api/v1/users/{user_id}")], ["acme_admin", "acme_sub_agent"], 5)
+
+
+# -- requests a check makes outside any journey ------------------------------------------------------------
+def persona(name):
+    return Persona(name, f"{name}@x.test", "Passw0rd-1", "mailbox-key-1",
+                   "" if name == "attacker" else f"{name}-spare@x.test")
+
+
+def renamed(ctx, *routes):
+    """The same context for an app whose routes have names the gateway does not know."""
+    ctx.amap = {"endpoints": [{"method": m, "path": p, "reads_as": ours} for m, p, ours in routes]}
+    ctx.personas = PersonaPool([persona("attacker"), *(persona(f"victim_{n}") for n in range(1, 9))])
+    return ctx
+
+
+RESET = (("POST", "/x/povak", "/api/v1/auth/password-reset/request"),
+         ("POST", "/x/tever", "/api/v1/auth/password-reset/confirm"))
+
+
+def test_one_approval_covers_the_routes_a_check_calls_by_itself(ctx):
+    renamed(ctx, *RESET)
+    req = plan_request(ctx, plan("INV-09", "recovery_binding", "POST", "/x/tever"), trials=1)
+    assert shape(req) == ([("POST", "/x/tever"), ("POST", "/x/povak")], ["attacker", "victim_1"], 9)
+    rec = ctx.client.gw.request_plan_approval(plan="INV-09", **req)
+    assert rec["binding"]["rules"] == ["unrecognised_change"]
+
+
+def test_the_personas_on_the_card_are_the_ones_the_check_will_take(ctx):
+    renamed(ctx, *RESET)
+    ctx.personas.take()
+    ctx.personas.set_aside_persona(persona("victim_2"))
+    names = plan_request(ctx, plan("INV-28", "reset_token_strength", "POST", "/x/povak"), 2)["personas"]
+    assert names == ["attacker", ctx.personas.take().name, ctx.personas.take().name] == [
+        "attacker", "victim_3", "victim_4"]
+
+
+def test_a_route_is_asked_for_only_where_the_check_needs_it(ctx):
+    renamed(ctx, *RESET, ("POST", "/x/lagik", "/api/v1/auth/logout"))
+    logout = plan_request(ctx, plan("INV-11", "session_revocation", "POST", "/x/lagik"), 1)
+    reset = plan_request(ctx, plan("INV-11", "session_revocation", "POST", "/x/tever"), 1)
+    assert shape(logout)[0] == [("POST", "/x/lagik")]
+    assert shape(reset)[0] == [("POST", "/x/tever"), ("POST", "/x/povak")]
+
+
+def test_an_upload_check_asks_for_its_clean_up_too(ctx):
+    path = "/x/buzir/{buzir_id}/mader"
+    renamed(ctx, ("POST", path, "/api/v1/customers/{customer_id}/documents"),
+            ("DELETE", path + "/{mader_id}", "/api/v1/customers/{customer_id}/documents/{document_id}"))
+    req = plan_request(ctx, plan("INV-15", "file_access", "POST", path), 2)
+    assert shape(req) == ([("POST", path), ("DELETE", path + "/{mader_id}")], ["acme_agent"], 12)
+
+
+@pytest.mark.parametrize("kind, method, path", [
+    ("recovery_binding", "POST", "/api/v1/auth/password-reset/confirm"),
+    ("identity_change_proof", "PATCH", "/api/v1/agency/profile/email"),
+    ("session_revocation", "POST", "/api/v1/auth/logout"),
+    ("login_hardening", "POST", "/api/v1/auth/login"),
+    ("account_takeover", "PATCH", "/api/v1/agency/profile/email"),
+    ("file_access", "POST", "/api/v1/customers/{customer_id}/documents"),
+    ("ssrf", "POST", "/api/v1/suppliers/test-connection"),
+])
+def test_ordinary_requests_still_need_no_approval(ctx, kind, method, path):
+    renamed(ctx, (method, path, path), ("POST", "/api/v1/auth/password-reset/request", ""),
+            ("POST", "/api/v1/agency/profile/email/confirm", ""),
+            ("POST", "/api/v1/auth/password-reset/confirm", ""))
+    assert plan_request(ctx, plan("INV-99", kind, method, path), 2) is None

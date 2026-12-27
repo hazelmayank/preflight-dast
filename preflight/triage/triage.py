@@ -100,15 +100,16 @@ def owner_for(endpoint: str) -> dict[str, str]:
     return dict(cfg["default"])
 
 
-def ticket_owner(endpoint: str, services: Any = None) -> dict[str, str]:
+def ticket_owner(endpoint: str, services: Any = None, reads: str = "") -> dict[str, str]:
     """The owning team and how sure we are. A path rule names the team that owns that part of the API (high);
     otherwise the service inventory names the service's owner (medium); otherwise the default team (low).
-    The service a route belongs to is named either way."""
+    The service a route belongs to is named either way. ``reads``: the route of ours that ``endpoint`` stands
+    for, when it has another name (``knowledge/naming.py``); the rules are written for those."""
     cfg = _load("ownership.yaml")
     svc = services.service_for(endpoint) if services is not None else None
     extra = {"service": svc.name} if svc else {}
     for rule in cfg["rules"]:
-        if re.search(rule["path_regex"], endpoint):
+        if re.search(rule["path_regex"], reads or endpoint):
             return {"team": rule["team"], "contact": rule["contact"], "source": "ownership rule",
                     "confidence": "high", **extra}
     if svc:
@@ -123,7 +124,8 @@ def _anonymous(f: Finding) -> bool:
                                  for e in f.proof)
 
 
-def severity(f: Finding, cfg: dict[str, Any] | None = None, label: str = "") -> tuple[str, list[str]]:
+def severity(f: Finding, cfg: dict[str, Any] | None = None, label: str = "", reads: str = ""
+             ) -> tuple[str, list[str]]:
     """Base level by kind, then each modifier that applies raises it one level (at most two, never above
     critical). Modifiers a kind already implies (an anonymous-access finding is anonymous) only add a
     reason."""
@@ -159,9 +161,9 @@ def severity(f: Finding, cfg: dict[str, Any] | None = None, label: str = "") -> 
         why.append("crosses tenant boundaries")
     if f.impact.get("privilege"):
         why.append("a lower role gains a privileged action")
-    if re.search(r"^/webhooks?/|/suppliers/", f.endpoint):
+    if re.search(r"^/webhooks?/|/suppliers/", reads or f.endpoint):
         why.append("touches the supplier integration")
-    if re.search(r"/wallet|/payouts?", f.endpoint):
+    if re.search(r"/wallet|/payouts?", reads or f.endpoint):
         why.append("touches the agency's credit line (wallet)")
     return levels[lvl], why
 
@@ -274,15 +276,18 @@ def match_past(key: str, f: Finding, past: list[dict[str, Any]] | None) -> dict[
 
 
 def triage(findings: list[Finding], *, services: Any = None, actors: dict[str, dict[str, str]] | None = None,
-           labels: dict[str, str] | None = None, past: list[dict[str, Any]] | None = None) -> list[Triaged]:
+           labels: dict[str, str] | None = None, past: list[dict[str, Any]] | None = None,
+           reads: dict[str, str] | None = None) -> list[Triaged]:
     """``labels``: the API inventory label per "METHOD /path" (zombie, shadow, ...). ``past``: earlier
-    findings from ``inputs.past_findings``. Findings of one root cause are merged: the earliest is the
-    ticket and the rest are listed as also affected."""
+    findings from ``inputs.past_findings``. ``reads``: the route of ours each "METHOD /path" with another name
+    stands for. Findings of one root cause are merged: the earliest is the ticket and the rest are listed as
+    also affected."""
     cfg = _load("severity.yaml")
     out: dict[str, Triaged] = {}
     parts = [p for f in sorted(findings, key=lambda x: x.detected_at) for p in split_causes(f)]
     for f in parts:
-        owner = ticket_owner(f.endpoint, services)
+        ours = (reads or {}).get(f"{f.method} {f.endpoint}", "")
+        owner = ticket_owner(f.endpoint, services, ours)
         key = root_cause_key(f, owner)
         if key in out:  # the same root cause elsewhere: one ticket that lists every place it affects
             first = out[key]
@@ -291,7 +296,7 @@ def triage(findings: list[Finding], *, services: Any = None, actors: dict[str, d
             for k, v in more.items():
                 first.scope[k] = sorted(set(first.scope.get(k, [])) | set(v))
             continue
-        sev, why = severity(f, cfg, (labels or {}).get(f"{f.method} {f.endpoint}", ""))
+        sev, why = severity(f, cfg, (labels or {}).get(f"{f.method} {f.endpoint}", ""), ours)
         conf, conf_why = confidence(f, cfg)
         scope = scope_of(f, actors)
         out[key] = Triaged(f, key, sev, why, impact_text(f, cfg), owner, cvss_vector(f, scope["roles"]),

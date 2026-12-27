@@ -91,6 +91,7 @@ DECISION_FILES = {
     "ownership": _PKG / "triage" / "ownership.yaml",
     "fixes": _PKG / "reporting" / "fixes.yaml",
     "knowledge": _PKG / "knowledge" / "knowledge.yaml",
+    "naming": _PKG / "knowledge" / "naming.yaml",
     "inventory": _PKG / "inventory" / "inventory.yaml",
     "coverage": _PKG / "ui" / "coverage.yaml",  # what the UI says is not tested
 }
