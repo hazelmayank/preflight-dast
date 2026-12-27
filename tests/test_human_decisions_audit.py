@@ -2,9 +2,12 @@
 kill engage and release. The UI and CLIs run in other processes, so the chain must take their entries
 without breaking."""
 
+from urllib.parse import quote
+
 import pytest
 from fastapi.testclient import TestClient
 
+from preflight.discovery.invariant_schema import instance_id
 from preflight.discovery.invariants import propose_invariants
 from preflight.discovery.rulebook import Rulebook
 from preflight.llm import RecordedLLM
@@ -144,6 +147,24 @@ def test_confirming_a_low_confidence_invariant_is_on_the_chain(ui):
     assert client.post("/api/invariants/INV-08/confirm", json={"by": "Priya Shah"}).status_code == 200
     assert _decisions(out) == [{"action": "confirm_low_confidence", "by": "Priya Shah",
                                 "invariants": ["INV-08"]}]
+
+
+@pytest.mark.parametrize("decision,status", [("confirm", "confirmed"), ("reject", "rejected")])
+def test_a_low_confidence_check_named_after_its_endpoint_can_be_decided(tmp_path, monkeypatch, api_map_dict,
+                                                                        decision, status):
+    """Its id holds slashes. The button sends them encoded, and the route has to accept them all the same."""
+    monkeypatch.setenv("PREFLIGHT_OUT", str(tmp_path))
+    proposal = propose_invariants(RecordedLLM(REC), api_map_dict)
+    low = next(c for c in proposal.accepted if c.id == "INV-08")
+    named = low.model_copy(update={"id": instance_id("INV-08", low.method, low.endpoint)})
+    proposal.accepted, proposal.low_confidence_ids = [named], [named.id]
+    Rulebook(tmp_path / "rulebook.json").propose(proposal)
+    assert "/" in named.id
+    url = f"/api/invariants/{quote(named.id, safe='')}/{decision}"
+    r = TestClient(app).post(url, json={"by": "Priya Shah"})
+    assert r.status_code == 200, r.text
+    assert Rulebook(tmp_path / "rulebook.json").data()["items"][named.id]["status"] == status
+    assert [d["invariants"] for d in _decisions(tmp_path)] == [[named.id]]
 
 
 def test_the_invariant_cli_records_each_decision(ui, capsys):
