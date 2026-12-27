@@ -65,6 +65,7 @@ from `/mnt/c` it is much slower.
 | Run all tests (1,400+) | `python -m pytest` |
 | Score the last run | `python -m bench.score` |
 | Use Docker | `docker compose up --build` |
+| Host a read-only copy of a finished run | connect the repository on [Render](https://render.com) as a Blueprint ([render.yaml](render.yaml)) |
 
 With `make`, the same things are `make demo-live`, `make demo-live MANUAL=1`, `make test`, `make bench` and `make up`.
 

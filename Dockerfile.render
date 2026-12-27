@@ -1,0 +1,25 @@
+# Public read-only demo (render.yaml). The full demo runs while the image is built, and the hosted
+# container only shows its result: a 0.1 CPU free instance is too slow to run the demo itself.
+# Local check: docker build -f Dockerfile.render -t preflight:render . && docker run -p 10000:10000 preflight:render
+FROM python:3.12-slim AS base
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+FROM base AS run
+COPY . .
+# Exits with an error unless the demo prints DEMO PASSED, which stops the deploy.
+RUN python -m demo.run_demo
+
+# The final image has the control room and the run's output, not the target or its test accounts.
+FROM base
+ENV PREFLIGHT_OUT=/app/out
+RUN useradd --create-home --shell /usr/sbin/nologin preflight
+COPY preflight ./preflight
+COPY deploy ./deploy
+COPY --from=run --chown=preflight:preflight /app/out ./out
+USER preflight
+EXPOSE 10000
+CMD ["sh", "-c", "exec python -m uvicorn deploy.public_ui:app --host 0.0.0.0 --port ${PORT:-10000}"]
