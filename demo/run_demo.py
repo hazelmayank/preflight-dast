@@ -43,7 +43,7 @@ from preflight.safety.approval import ApprovalQueue, PlanApprovals  # noqa: E402
 from preflight.safety.errors import GatewayError  # noqa: E402
 from preflight.ui import decisions  # noqa: E402  (records each invariant decision on the audit chain)
 from target import gen_data  # noqa: E402
-from target.bugs import BRIEF_BUG_IDS, BUG_IDS, INVENTORY_BUG_IDS, LOGIC_BUG_IDS  # noqa: E402
+from target.bugs import BONUS_BUG_IDS, BRIEF_BUG_IDS, BUG_IDS, INVENTORY_BUG_IDS, LOGIC_BUG_IDS  # noqa: E402
 from target.store import DEPLOY_TOKEN  # noqa: E402
 
 TARGET = "http://127.0.0.1:8000"
@@ -168,7 +168,8 @@ def developer(orch, delay: float, ui: str, shown: dict) -> None:
     say("network", f"a new host appeared in the DNS inventory: {NEW_HOST}")
     shown["forged_hook"] = ci_webhook(ui, "v9.9.9", "forged", [], secret="not-the-secret")
     say("safety", f"forged deploy webhook answered with HTTP {shown['forged_hook']}")
-    deploy("v1.2.0", "vulnerable", reset=False, patched=tuple(BUG_IDS + LOGIC_BUG_IDS + BRIEF_BUG_IDS + INVENTORY_BUG_IDS),
+    deploy("v1.2.0", "vulnerable", reset=False,
+           patched=tuple(BUG_IDS + LOGIC_BUG_IDS + BRIEF_BUG_IDS + INVENTORY_BUG_IDS + BONUS_BUG_IDS),
            features=FEATURE)
     say("developer", "v1.2.0 deployed: new GET /api/v1/bookings/{id}/documents and GET /api/v1/agency/notices "
         "(each has a planted bug)")
@@ -178,6 +179,7 @@ def developer(orch, delay: float, ui: str, shown: dict) -> None:
     wait_cycles(orch, 3)
     deploy("v1.3.0", "vulnerable", reset=False,
            patched=tuple(b for b in BUG_IDS if b != "S08") + ("S29", "S41", *BRIEF_BUG_IDS, *INVENTORY_BUG_IDS,
+                                                               *BONUS_BUG_IDS,
                                                                *(b for b in LOGIC_BUG_IDS if b != "S33")),
            features=FEATURE)
     say("developer", "v1.3.0 deployed: documents and notices fixed, but a refactor brought S08 back and put a payment "
