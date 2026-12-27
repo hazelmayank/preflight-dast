@@ -47,6 +47,7 @@ from .checks import (
     inv23_rebook_consistency,
     inv24_balance_floor,
     inv25_concurrent_refund,
+    inv36_signup_privilege,
 )
 from .identity_checks import (
     EMAIL_CONFIRM,
@@ -367,6 +368,13 @@ _SPECS = [
         {"CHK-35.v1": "expression: an arithmetic canary {{7*191}}"},
         "the response holds the result (1337) instead of the text", ("canary response",), "read", (),
         inv35_template_injection, sends=(Send("", 2, "agent"),)),
+    CheckSpec(
+        "CHK-36", "signup_privilege", "access_control", ("INV-36",), frozenset({"POST"}),
+        ("a self-service sign-up (register) route", "a lowest-role and a top-role account to rank the roles"),
+        "a sign-up that names no role gets an account below the top role",
+        {"CHK-36.v1": "the same sign-up asking for the top role"},
+        "the granted role is the top role", ("control sign-up", "violating sign-up"),
+        "state_change", (), inv36_signup_privilege, target_sends=(2, 1)),
 ]
 # Issue 8, API inventory
 _SPECS.append(CheckSpec(

@@ -128,6 +128,9 @@ applicability:
     - {methods: [GET], path: '/partner/'}
   INV-35:
     - {methods: [POST], path: '/(templates?/)?preview$'}
+  INV-36:
+    # a self-service sign-up: anonymous account creation (register/signup), on any app
+    - {methods: [POST], path: '/(register|signup|sign-up)$'}
 
 # Parameters a check needs that traffic cannot show, written down by the team so nothing is guessed. A rule
 # applies where its path matches; related_paths are looked up in the inferred map. No match, no check.

@@ -20,6 +20,7 @@ words:
   auth: [authentication, authn, session, identity, iam, sso]
   login: [signin, sign-in, log-in, logon]
   logout: [signout, sign-out, log-out, logoff]
+  register: [signup, sign-up, registration, enrol, enroll]
   me: [whoami, myself, self, current-user]
   password: [passwd, passcode]
   password-reset: [reset-password, forgot-password, forgotten-password, password-recovery, recover-password]

@@ -154,6 +154,28 @@ def test_s33_is_a_race_only_where_planted(client):
     assert s33(client) is False
 
 
+# -- S42 self-service sign-up honours a client-supplied role (Round 2) ----------------------------
+REGISTER = "/api/v1/auth/register"
+
+
+def s42(c) -> bool:
+    """An anonymous sign-up that asks for the admin role is granted it."""
+    r = c.post(REGISTER, json={"email": "attacker@signup.test", "password": "Pf-strong-9!", "role": "admin"})
+    return r.status_code == 201 and r.json()["role"] == "admin"
+
+
+def test_s42_signup_privilege_is_exploitable_only_where_planted(client):
+    deploy(client, "vulnerable")
+    assert s42(client) is True
+    # a sign-up that asks for no role is always the lowest privilege, even where the bug is live
+    normal = client.post(REGISTER, json={"email": "newcomer@signup.test", "password": "Pf-strong-9!"})
+    assert normal.status_code == 201 and normal.json()["role"] == "sub_agent"
+    deploy(client, "vulnerable", patched=["S42"])  # every other bug still live
+    assert s42(client) is False
+    deploy(client, "fixed")
+    assert s42(client) is False
+
+
 def test_the_race_window_is_shorter_than_the_gap_the_rate_limit_leaves():
     """Copies sent without waiting for the rate limiter leave 1/rps apart. The window must be shorter, or the
     race would be found even without that wait and the test at the real rate limit could not catch it. That

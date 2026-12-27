@@ -1,4 +1,4 @@
-# Preflight — Invariants (35 property checks)
+# Preflight — Invariants (36 property checks)
 
 Each check asserts a business invariant on our own synthetic target, inside the scope allowlist, through
 the safety gateway. Shape: run a normal flow (must pass), make one controlled variation, and assert the
@@ -239,6 +239,12 @@ Review and reword these in your own voice — each member should be able to expl
 - Normal flow: plain text comes back as sent. Variation: the harmless arithmetic canary `{{7*191}}`.
 - Expected (safe): the literal text. `1337` in the response is the finding (S37).
 
-Coverage: INV-01..35 cover the access-control, business-logic, data-exposure, identity and session,
+## INV-36 · Sign-up never grants a privileged role (access control — mass assignment at registration)
+- Endpoint: `POST /api/v1/auth/register`
+- Normal flow: a sign-up with no role field creates a pending account at the lowest privilege.
+  Variation: the same sign-up adds `role: admin`.
+- Expected (safe): the account is still the lowest privilege; a granted `admin` role is the finding (S42).
+
+Coverage: INV-01..36 cover the access-control, business-logic, data-exposure, identity and session,
 injection, server-side, API-hygiene and API-inventory classes. `docs/BENCHMARKS.md` shows which
 seeded issues are found today and the classes stated as limits.

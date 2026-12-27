@@ -37,6 +37,7 @@ base:
   unsigned_token: critical      # anyone can mint a partner token (alg none)
   template_injection: high      # the server evaluates text the client sent
   legacy_version_parity: high   # an old API version still answers what the current one refuses
+  signup_privilege: high        # privilege: a self-service sign-up grants itself an admin role
 money_over_inr: 10000           # a per-attempt money impact at or above this raises severity one level
 secret_field_regex: 'secret|jwt|key|token|password|card'   # exposed secrets raise severity one level
 assumed_exploits_per_day: 10    # used only to illustrate daily exposure; labelled as an assumption
@@ -168,6 +169,10 @@ impact:
   legacy_version_parity:
     title: Old API version skips the login
     harm: an old API version still answers what the current version refuses
+  signup_privilege:
+    title: Sign-up grants itself a privileged role
+    harm: a self-service sign-up can set its own role, so an attacker registers straight as an admin instead
+      of the lowest role an approval should grant
 # Two findings of one kind can have different causes: a named cause has its own ticket title.
 cause_titles:
   role-fields: Internal or personal fields shown to a lower role

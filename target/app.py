@@ -106,6 +106,13 @@ class LoginIn(BaseModel):
     password: str
 
 
+class RegisterIn(BaseModel):
+    email: str
+    password: str = Field(min_length=1)
+    name: str | None = None
+    role: str | None = None  # S42 (mass assignment at sign-up): the client should never set its own role
+
+
 class HoldIn(BaseModel):
     offer_id: int
     nights: int = Field(default=1, ge=1, le=30)
@@ -247,6 +254,7 @@ APP_JS = """// Waypoint Agent Portal __VERSION__
 const API = "/api/v1";
 const call = (m, p, b) => fetch(API + p, {method: m, headers: auth(), body: b && JSON.stringify(b)});
 export const login = (email, password) => call("POST", "/auth/login", {email, password});
+export const register = (email, password, role) => call("POST", "/auth/register", {email, password, role});
 export const logout = () => call("POST", "/auth/logout");
 export const me = () => call("GET", "/me");
 export const search = (city) => call("GET", `/search?city=${city}`);
@@ -336,6 +344,27 @@ async def login(body: LoginIn, response: Response):
     return {"token": sess.id, "csrf_token": sess.csrf, "expires_in": CONFIG.session_ttl,
             "user": {"id": user.id, "email": user.email, "name": user.name, "role": user.role,
                      "tenant_id": user.tenant_id}}
+
+
+SIGNUP_ROLE = "sub_agent"  # a self-service sign-up is always the lowest privilege until an admin approves it
+
+
+@app.post("/api/v1/auth/register", status_code=201)
+async def register(body: RegisterIn):
+    """A prospective agent signs up for a trial. The account is created pending an admin's approval and must
+    always start at the lowest privilege; an admin raises the role later through the users API."""
+    role = SIGNUP_ROLE
+    if vulnerable("S42") and body.role is not None:  # S42: a client-supplied role is honoured at sign-up
+        if body.role not in ROLES:
+            fail(422, "unknown role")
+        role = body.role
+    sid = f"SU-{world.next('signup'):05d}"
+    acct = {"id": sid, "email": body.email.lower(), "name": body.name or body.email.split("@")[0],
+            "role": role, "status": "pending_approval"}
+    world.signups[sid] = acct
+    for old in list(world.signups)[:-200]:  # keep the store bounded; old pending sign-ups are dropped
+        del world.signups[old]
+    return acct
 
 
 @app.post("/api/v1/auth/logout")

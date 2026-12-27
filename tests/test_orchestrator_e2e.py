@@ -55,7 +55,9 @@ FIRST_DEPLOY = sorted(["INV-01", "INV-02", INV02_INVOICES, "INV-03", "INV-05", "
                        "INV-27@POST /api/v1/auth/step-up", "INV-28@POST /api/v1/auth/password-reset/request",
                        "INV-30@PATCH /api/v1/agency/profile/email", "INV-31@POST /api/v1/auth/login",
                        "INV-33@GET /api/v1/auth/continue", "INV-34@GET /api/v1/partner/bookings",
-                       "INV-35@POST /api/v1/agency/templates/preview"])
+                       "INV-35@POST /api/v1/agency/templates/preview",
+                       # Round 2: self-service sign-up honours a client-supplied role (S42)
+                       "INV-36@POST /api/v1/auth/register"])
 TAKEOVER = "INV-30@PATCH /api/v1/agency/profile/email"
 # Issue 9: INV-08 is two independent findings, so two tickets: lower roles read internal and personal fields
 # on the booking read (S15), and the internal debug route answers with no login (S17)
@@ -324,10 +326,11 @@ def test_four_deploys_new_endpoint_fix_and_regression_in_one_run(rig):
     feature = ["booking_documents"]
     later = [("v1.1.0", "fixed", [], []),
              ("v1.2.0", "vulnerable",
-              bugs.BUG_IDS + bugs.LOGIC_BUG_IDS + bugs.BRIEF_BUG_IDS + bugs.INVENTORY_BUG_IDS,
+              bugs.BUG_IDS + bugs.LOGIC_BUG_IDS + bugs.BRIEF_BUG_IDS + bugs.INVENTORY_BUG_IDS
+              + bugs.BONUS_BUG_IDS,
               feature),  # only S29 is live
              ("v1.3.0", "vulnerable", [b for b in bugs.BUG_IDS if b != "S08"] + ["S29"] + bugs.LOGIC_BUG_IDS
-              + bugs.BRIEF_BUG_IDS + bugs.INVENTORY_BUG_IDS, feature)]
+              + bugs.BRIEF_BUG_IDS + bugs.INVENTORY_BUG_IDS + bugs.BONUS_BUG_IDS, feature)]
     status, watching = {}, []
 
     def driver():
@@ -373,14 +376,15 @@ def test_four_deploys_new_endpoint_fix_and_regression_in_one_run(rig):
     # only the new endpoint's proposal needed a person after the first deploy
     book = [json.loads(x)["data"] for x in orch.gw.audit.path.read_text().splitlines()
             if json.loads(x)["event"] == "rulebook"]
-    # v1.0.0: 8 from the recorded LLM fixture + 43 knowledge.yaml instances. Issue 6 added 11 of them:
+    # v1.0.0: 8 from the recorded LLM fixture + 44 knowledge.yaml instances. Issue 6 added 11 of them:
     # INV-18..25 (8), INV-06 on ticket, and INV-07 (another agency) on the new coupon and rebook routes.
     # Issue 7 added 24: INV-09..15, INV-26..31 and INV-33..35 (INV-11 on 3 routes) and INV-16 on 7 id reads.
     # Issue 8 added 2: INV-17 on GET /api/v0/bookings/{booking_id} and INV-14 on the retired callback.
+    # Round 2 added 1: INV-36 (sign-up privilege) on POST /api/v1/auth/register.
     # Not proposed by rule: INV-08 (needs a person to name the paired endpoints) and INV-04 on
     # POST /bookings (INV-19 is the price check there).
     # v1.2.0: the new documents read gets INV-02, INV-16 and INV-32 (an anonymous call, new endpoints only).
-    proposed = 51
+    proposed = 52
     assert [b["new"] for b in book] == [proposed, 0, 3, 0]
     assert [b["carried"] for b in book[1:]] == [proposed, proposed, proposed + 3]
     docs_ticket = next(t for t in orch.tickets.all() if t["invariant_id"] == DOCS)

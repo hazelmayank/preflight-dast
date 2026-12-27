@@ -22,6 +22,7 @@ InvariantKind = Literal[
     "reset_token_strength", "reset_token_expiry", "account_takeover", "rate_limit", "anonymous_access",
     "open_redirect", "unsigned_token", "template_injection",
     "legacy_version_parity",  # Issue 8
+    "signup_privilege",  # Round 2: self-service sign-up must not grant a privileged role
 ]
 
 # id -> (kind, one-line statement); keep in step with specs/invariants.md
@@ -61,6 +62,7 @@ CATALOGUE: dict[str, tuple[str, str]] = {
     "INV-33": ("open_redirect", "a redirect goes only to this site"),
     "INV-34": ("unsigned_token", "a token is accepted only with a valid signature"),
     "INV-35": ("template_injection", "a template field is text and is never evaluated"),
+    "INV-36": ("signup_privilege", "self-service sign-up never grants a privileged role"),
 }
 
 # kind -> parameter names a proposal or plan may set (anything else is rejected)
@@ -85,7 +87,7 @@ ALLOWED_PARAMS: dict[str, set[str]] = {
                           "ssrf", "unsigned_webhook", "file_access", "error_leak", "login_hardening",
                           "session_rotation", "reset_token_strength", "reset_token_expiry",
                           "account_takeover", "rate_limit", "anonymous_access", "open_redirect",
-                          "unsigned_token", "template_injection")},
+                          "unsigned_token", "template_injection", "signup_privilege")},
     "legacy_version_parity": set(),
 }
 

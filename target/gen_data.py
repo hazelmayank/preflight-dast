@@ -98,6 +98,12 @@ BRIEF = [
     ("POST", "/api/v1/agency/templates/preview", 1, ("admin", "agent")),
 ]
 
+# Round 2: the self-service trial sign-up (INV-36). Its own list, drawn after BRIEF with a fresh stream, so
+# the rows above do not move.
+BONUS = [
+    ("POST", "/api/v1/auth/register", 1, ("sub_agent",)),
+]
+
 
 def _fill(template: str, rnd: random.Random) -> str:
     if "{pnr}" in template:  # drawn only here, so the older templates use the stream as before
@@ -168,6 +174,15 @@ def access_logs(days: int, rnd: random.Random) -> list[dict]:
                              second=brief.randint(0, 59))
             path = _fill(tmpl.replace("{document}", f"DOC-{brief.randint(1, 40):04d}"), brief)
             rows.append(_line(ts, method, path, brief.choice(roles), brief, "partner-ip"))
+    bonus = random.Random(brief.getrandbits(64))  # Round 2, drawn last: the rows above do not change
+    bonus_weights = [w for _, _, w, _ in BONUS]
+    for d in range(days):
+        day = ANCHOR - timedelta(days=d)
+        for _ in range(bonus.randint(1, 3)):  # a few trial sign-ups a day
+            method, tmpl, _, roles = bonus.choices(BONUS, bonus_weights)[0]
+            ts = day.replace(hour=bonus.randint(4, 17), minute=bonus.randint(0, 59),
+                             second=bonus.randint(0, 59))
+            rows.append(_line(ts, method, tmpl, bonus.choice(roles), bonus, "partner-ip"))
     rows.sort(key=lambda r: r["ts"])
     return rows
 
