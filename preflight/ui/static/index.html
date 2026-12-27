@@ -1268,10 +1268,13 @@ function syncHumanQueue(d) {
   const desired = new Map();
   const awaiting = d.awaiting_confirmation || [];
   const low = d.low_confidence || [];
+  // What a route with another name was taken for, and why: the person who confirms has to see it.
+  const lowWhy = ((d.run || {}).invariants || []).filter(i => low.includes(i.id)).flatMap(i =>
+    (i.evidence || []).filter(e => e.includes(" read as ")).map(e => i.id + ": " + e));
 
   if (awaiting.length) {
     const key = "confirm-invariants";
-    const sig = JSON.stringify({ awaiting, low });
+    const sig = JSON.stringify({ awaiting, low, lowWhy });
     desired.set(key, {
       sig,
       build: () => {
@@ -1294,6 +1297,7 @@ function syncHumanQueue(d) {
           row.appendChild(lb);
         });
         box.appendChild(row);
+        lowWhy.forEach(w => box.appendChild(el("div", "mute", w)));
         return box;
       },
     });
@@ -1689,6 +1693,7 @@ function render(d) {
   $("llm").textContent = llm.client
     ? "Proposals: " + (LLM_MODE[llm.mode] || "unknown source") + " | client: " + llm.client + (llm.error ? " | model error: " + llm.error : "") + " | source: " + (llm.source || "n/a") + " | model: " + (llm.model || "n/a") + " | prompt " + (llm.prompt_version || "n/a")
       + (llm.mode === "live" && llm.compared ? " | same as a team rule: " + llm.compared.same_as_a_rule + ", only the model: " + llm.compared.only_model.length + ", rejected: " + llm.compared.rejected : "")
+      + (llm.routes && llm.routes.asked ? " | routes with unknown names: " + llm.routes.asked + ", read by the model: " + llm.routes.read + ", answers refused: " + llm.routes.rejected : "")
     : "LLM step not run yet";
 
   renderViews(d.views || {});

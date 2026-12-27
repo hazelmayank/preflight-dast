@@ -12,9 +12,9 @@ the team wrote down in knowledge.yaml: a workflow step's ``requires:`` names the
 ``parameters:`` names the allowed roles of an admin route or the reads to compare with a clean one.
 
 A rule also fits a route that has other names than ours, through what the route stands for (``reads_as``, see
-``knowledge/naming.py``). A proposal that rests on a meaning worked out from data, not on a listed word, goes
-to the queue of those a person confirms one by one. It rests on one when it would not be there without it, or
-would have other parameters.
+``knowledge/naming.py``). A proposal that rests on a meaning worked out from data or named by a model, not on
+a listed word, goes to the queue of those a person confirms one by one. It rests on one when it would not be
+there without it, or would have other parameters.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ class RuleProposal:
     accepted: list[InvariantCandidate] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)  # {invariant, method, endpoint, reason}
     unsure: list[str] = field(default_factory=list)  # ids that rest on a route's worked-out meaning
+    by_model: list[str] = field(default_factory=list)  # those of them where a model said what a route is
 
 
 def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Iterable[InvariantCandidate],
@@ -95,6 +96,8 @@ def propose_from_graph(graph: KnowledgeGraph, amap: dict[str, Any], taken: Itera
                 continue
             if not sure:
                 out.unsure.append(raw["id"])
+            if any(n["reads_how"] == "model" for n in used):
+                out.by_model.append(raw["id"])
     return out
 
 
@@ -118,7 +121,7 @@ def settle(proposal: Proposal, rules: RuleProposal) -> dict[str, Any]:
                 alone.append(c.id)
             kept.append(c)
     proposal.accepted = kept + list(ruled.values())
-    proposal.sources.update({i: "rules" for i in ruled})
+    proposal.sources.update({i: "rules" for i in ruled} | {i: "model_reading" for i in rules.by_model})
     proposal.low_confidence_ids = sorted(({*proposal.low_confidence_ids} - {*agreed}) | {*alone}
                                          | {*rules.unsure})
     return {"same_as_a_rule": len(agreed), "only_model": alone, "only_rules": len(ruled),

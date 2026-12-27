@@ -79,19 +79,27 @@ An app that calls a refund `POST /rest/v1/reservations/{id}/credit-notes` is rea
    `/reservations/BK-1` is a booking.
 3. **Shape.** What the route takes, returns and turns the record into, when its name says nothing. A route that
    fits two of ours is left alone, with a note that names both.
+4. **Model** (optional). A route that still has a word nobody here knows is put to the model: its method, path,
+   roles and field names, no values. It may pick an entry of the `routes:` list or none
+   (`preflight/discovery/routes.py`, prompt `routes-v1`). Code refuses an entry that is not on the list, has
+   another method, does not fit the ids in the path, or is given for a route that is read already. Without a
+   model, or when it fails, the route stays unread and the run goes on.
 
-The endpoint node carries `reads_as`, `reads_how` (`name`, `data` or `shape`) and `reads_note`. A rule fits an
-endpoint by its own name or by what it stands for, so nothing changes for an app that uses our names.
+The endpoint node carries `reads_as`, `reads_how` (`name`, `data`, `shape` or `model`) and `reads_note`. A rule
+fits an endpoint by its own name or by what it stands for, so nothing changes for an app that uses our names,
+and the model is not asked about it.
 
-- A proposal that rests on 2 or 3 goes to the low-confidence queue: a person confirms each one by itself, and
-  its evidence says why the route was read that way.
+- A proposal that would not be there, or would have other parameters, without 2, 3 or 4 goes to the
+  low-confidence queue: a person confirms each one by itself, and the queue says why the route was read that
+  way. One that rests on 4 is listed as "knowledge.yaml rule on a route the AI read" in `out/plan.json`.
 - A reading only decides what is proposed, which team gets the ticket and which route a multi-step check calls
   next. Requests, tickets and evidence always name the real route.
 - The gateway never uses a reading. A change on a route it does not know waits for a person
   (`docs/SAFETY.md`), so a wrong reading cannot skip an approval, and a finding still needs its passing control
   and two reproductions.
 
-`python -m bench.twin` measures this: it runs the whole loop on our own app under other route names.
+`python -m bench.twin` measures this: it runs the whole loop on our own app under other route names. It counts
+the findings that rest on the model apart from those of the rules.
 
 ## Across deployments
 

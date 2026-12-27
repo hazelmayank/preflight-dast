@@ -63,6 +63,47 @@ words:
   debug: [diagnostic, diag]
   config: [configuration, setting]
 
+# What a model may say a route is when nothing else here does (preflight/discovery/routes.py). It picks an entry
+# or none. Code checks the entry, the method and the ids in the path, and a person confirms each check that rests
+# on it. The text is what the model reads about the route. "PATCH|PUT": either method.
+routes:
+  GET /search: find offers such as rooms, flights or fares
+  POST /holds: hold an offer for a short time before it is booked
+  POST /bookings: make a booking
+  GET /bookings: list the bookings of the caller
+  GET /bookings/{id}: read one booking
+  POST /bookings/{id}/pay: pay for a booking
+  POST /bookings/{id}/ticket: issue the ticket of a paid booking
+  POST /bookings/{id}/cancel: cancel a booking
+  POST /bookings/{id}/refunds: give money back for a booking
+  POST /bookings/{id}/coupon: apply a discount code to a booking
+  POST /bookings/{id}/rebook: move a booking to other dates, which makes a new one
+  GET /bookings/{id}/documents: list the files of a booking
+  GET /pnr/{id}: read a booking by its airline record locator
+  GET /invoices/{id}: read one invoice or receipt
+  GET /customers/{id}: read one traveller or customer
+  POST /customers/{id}/documents: upload a file for a customer
+  GET /wallet: read the balance or credit line of the caller's company
+  POST /wallet/payouts: take money out of that balance
+  GET /me: who is signed in
+  POST /me/password: change the password while signed in
+  POST /auth/logout: sign out
+  POST /auth/step-up: prove the password again before a sensitive change
+  POST /auth/password-reset/request: ask for a password-reset mail
+  POST /auth/password-reset/confirm: set a new password with the mailed token
+  GET /auth/continue: send the browser on to another address after sign-in
+  PATCH /agency/profile/email: change the sign-in e-mail address
+  POST /agency/profile/email/confirm: confirm a new e-mail address with the mailed token
+  POST /agency/templates/preview: render a text template the client sends
+  POST /suppliers/test-connection: make the server call an address the client sends
+  POST /webhooks/supplier: a supplier or payment provider reports a status, with no user signed in
+  GET /users: list the users of the caller's company
+  PATCH|PUT /users/{id}: change a user's account
+  GET /admin/tenants/{id}/users: for administrators only, read the users of any company
+  POST /partner/token: get an access token for the partner API
+  GET /partner/bookings: the partner API, read with that token
+  GET /internal/debug/config: internal diagnostics that no client should see
+
 # What a route does, from recorded traffic and the front-end code. Patterns are searched in field names, without
 # regard to case. A route has to fit exactly one of our routes; two that fit are left for a person.
 #   takes / returns   every pattern needs a field in the request body / the response

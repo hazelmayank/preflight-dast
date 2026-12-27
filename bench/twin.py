@@ -122,6 +122,11 @@ def run(d: dialects.Dialect, spec: str, port: int, llm: str) -> dict[str, Any]:
     seeds, scenarios = load_seeds(SEEDS), load_seeds(SCENARIOS) or []
     hit = {t["id"]: [s["id"] for s in (seeds or []) + scenarios if seed_matches(s, t)] for t in tickets}
     found = {i for ids in hit.values() for i in ids}
+    # a check is the model's when it rests on a route the model read, or when only the model named it
+    book, only = orch.rulebook.data()["items"], (orch.rs.data["llm"].get("compared") or {}).get("only_model", ())
+    by_model = {t["id"] for t in tickets if t["invariant_id"] in only
+                or book.get(t["invariant_id"], {}).get("source") == "model_reading"}
+    by_rules = {i for t, ids in hit.items() if t not in by_model for i in ids}
     reader = orch.recon.amap.reader if orch.recon else None
     readings = [reader.of(e.method, e.path) for e in orch.recon.amap.endpoints.values()] if reader else []
     saf, model = orch.safety_summary(), orch.rs.data.get("llm") or {}
@@ -136,6 +141,9 @@ def run(d: dialects.Dialect, spec: str, port: int, llm: str) -> dict[str, Any]:
         "seeded_found": sorted(s["id"] for s in seeds or [] if s["id"] in found),
         "seeded_missed": sorted(s["id"] for s in seeds or [] if s["id"] not in found),
         "scenarios_found": sorted(s["id"] for s in scenarios if s["id"] in found),
+        "routes_read_by_the_model": orch.routes_read, "findings_through_the_model": len(by_model),
+        "seeded_found_only_through_the_model": sorted(
+            s["id"] for s in seeds or [] if s["id"] in found - by_rules),
         "findings": len(tickets), "resolved": sum(1 for t in tickets if t["status"] == "Resolved"),
         "tickets_without_a_planted_bug": [t["id"] for t in tickets if not hit[t["id"]]],
         "false_positives_fixed_build": clean_build_findings(orch.sweeps, run_demo.DEPLOYS),
@@ -149,7 +157,8 @@ def run(d: dialects.Dialect, spec: str, port: int, llm: str) -> dict[str, Any]:
 def line(r: dict[str, Any]) -> str:
     total = len(r["seeded_found"]) + len(r["seeded_missed"])
     return (f"{r['dialect']:<12} {len(r['seeded_found'])}/{total} planted bugs"
-            f" (missed {', '.join(r['seeded_missed']) or 'none'}), {r['findings']} findings,"
+            f" (missed {', '.join(r['seeded_missed']) or 'none'}), {r['findings']} findings"
+            f" ({r['findings_through_the_model']} through the model),"
             f" {r['resolved']} resolved, {r['false_positives_fixed_build']} false positives on the fixed build,"
             f" {len(r['tickets_without_a_planted_bug'])} tickets match no planted bug,"
             f" {r['safety']['out_of_scope_sent']} out-of-scope requests, {r['seconds']} s")

@@ -16,6 +16,10 @@ from typing import Any
 
 from preflight.discovery.invariant_schema import CheckPlan, base_id
 from preflight.discovery.invariants import Proposal, propose_invariants, question, validate_candidate
+from preflight.discovery.routes import TASK as ROUTES_TASK
+from preflight.discovery.routes import apply as apply_routes
+from preflight.discovery.routes import map_routes
+from preflight.discovery.routes import question as route_question
 from preflight.discovery.rulebook import Rulebook
 from preflight.discovery.rules import propose_from_graph, settle
 from preflight.execution.client import APPROVAL_POLL_S, ApiClient, Blocked, DeployPending, Inconclusive
@@ -65,6 +69,8 @@ class Orchestrator:
         self.graph: KnowledgeGraph | None = None
         # what a live model was last asked, and where its answer came from
         self._asked: tuple[dict[str, Any], dict[str, str]] | None = None
+        self._routes: tuple[dict[str, Any], dict[str, Any]] | None = None  # last question and answer
+        self.routes_read: dict[str, Any] = {}  # what a model said about routes our words do not cover
         self.rule_skips: list[dict[str, str]] = []  # rule matches not turned into checks, and why
         self.ctx: CheckContext | None = None
         self.personas = PersonaPool(cfg.personas)  # one pool for the run: a set-aside persona stays aside
@@ -368,8 +374,45 @@ class Orchestrator:
         if self.recon.skipped:
             self._to("MAPPING", f"left out {len(self.recon.skipped)} malformed HAR entries, first: "
                                 f"{self.recon.skipped[0]}")
+        self._read_routes()
         self._update_knowledge(active=False)
         self.ctx = self._context()
+
+    def _read_routes(self) -> None:
+        """Ask the model what the routes that nothing else explains stand for. Its answer is checked in code
+        and only lets the team's rules fit those routes; each check that rests on it needs its own human
+        decision. The model is optional: without one, or when it fails, those routes stay unread."""
+        assert self.recon is not None
+        amap, mode = self.recon.amap, getattr(self.llm, "mode", "unknown")
+        self.routes_read = {}
+        if mode == "rules" or not (asked := route_question(amap)):
+            return
+        error = ""
+        if self._routes and self._routes[0] == asked:  # the same question as on an earlier deploy
+            got = apply_routes(amap.reader, self._routes[1], self.llm.name)
+        else:
+            self._to("MAPPING", f"asking {self.llm.name} what {len(asked['routes'])} routes with unknown "
+                                "names are for (names only)")
+            try:
+                got = map_routes(self.llm, amap)
+            except LLMError as exc:
+                error = str(exc)[:300]
+                got = apply_routes(amap.reader, self._routes[1] if self._routes else {"routes": []},
+                                   self.llm.name)
+            else:
+                self._routes = (asked, got.reply)
+                if mode == "live":
+                    self._save_reply(ROUTES_TASK, got.prompt_version, got.reply,
+                                     self.llm.provenance(ROUTES_TASK))
+        self.routes_read = {"asked": len(asked["routes"]), "read": len(got.accepted), "error": error,
+                            "rejected": len(got.rejected)}
+        self.gw.audit.append("agent_action", action=ROUTES_TASK, llm=self.llm.name, mode=mode, error=error,
+                             prompt_version=got.prompt_version, accepted=got.accepted, rejected=got.rejected)
+        done = f"{len(got.accepted)} of {len(asked['routes'])} routes"
+        self._to("MAPPING", f"the model could not be used ({error}); {done} are read by what it said on an "
+                            "earlier deploy, the others stay unread" if error else
+                 f"the model read {done}, {len(got.none)} fit nothing, {len(got.rejected)} answers were "
+                 "refused; each check that rests on one needs its own human decision")
 
     def _ask_model(self, amap: dict[str, Any], mode: str) -> tuple[Proposal, dict[str, str]]:
         """The model's proposals for this deploy and where they come from. A live model is asked again only
@@ -384,7 +427,7 @@ class Orchestrator:
         proposal = propose_invariants(self.llm, amap, load_llm_config()["low_confidence_below"])
         prov = self.llm.provenance("propose_invariants") if hasattr(self.llm, "provenance") else {}
         if mode == "live":
-            self._save_reply(proposal, prov)
+            self._save_reply("propose_invariants", proposal.prompt_version, proposal.reply, prov)
             self._asked = (question(amap), prov)
             earlier = self._keep_proposals(amap)
             had = {c.id for c in earlier.accepted}
@@ -438,20 +481,22 @@ class Orchestrator:
         if carried["carried"]:
             self._to("PROPOSING", f"{carried['carried']} earlier decisions carry over; "
                                   f"{len(self.rulebook.awaiting_confirmation())} proposals need a person")
-        self.rs.set(llm={"client": self.llm.name, "mode": mode, "error": error, "compared": compared, **prov},
+        self.rs.set(llm={"client": self.llm.name, "mode": mode, "error": error, "compared": compared,
+                         "routes": self.routes_read, **prov},
                     invariants=self._invariant_rows())
 
-    def _save_reply(self, proposal: Proposal, prov: dict[str, str]) -> None:
+    def _save_reply(self, task: str, prompt_version: str, reply: dict[str, Any], prov: dict[str, str]
+                    ) -> None:
         """Save what a live model answered, in the format of a recording, so that it can be replayed offline
         later under its true origin."""
         assert self.snapshot is not None
         name = re.sub(r"[^A-Za-z0-9._-]", "_", self.snapshot.version)[:40]
         folder = self.cfg.out_dir / "llm"
         folder.mkdir(exist_ok=True)
-        replace_file(folder / f"propose_invariants-{name}.json", json.dumps({
+        replace_file(folder / f"{task}-{name}.json", json.dumps({
             "source": f"recorded from a {prov.get('source', 'live call')} on {time.strftime('%Y-%m-%d')}",
-            "model": prov.get("model", self.llm.name), "prompt_version": proposal.prompt_version,
-            "response": proposal.reply}, indent=1) + "\n")
+            "model": prov.get("model", self.llm.name), "prompt_version": prompt_version,
+            "response": reply}, indent=1) + "\n")
 
     def _keep_proposals(self, amap: dict[str, Any]) -> Proposal:
         """What the model proposed on earlier deploys and still fits this deploy's map, so a person's

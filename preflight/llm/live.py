@@ -27,15 +27,19 @@ class LiveLLM:
     mode = "live"
     url = ""
 
-    def __init__(self, gateway: Gateway, api_key: str, model: str, max_tokens: int):
+    def __init__(self, gateway: Gateway, api_key: str, model: str, max_tokens: int,
+                 max_tokens_for: dict[str, int] | None = None):
+        """``max_tokens_for``: a lower limit for the tasks named in it (a provider may count the limit, not
+        the answer, against its tokens a minute)."""
         learn(api_key)  # masked from here on, wherever it might show up
-        self._gw, self._key, self.model, self._max = gateway, api_key, model, max_tokens
+        self._gw, self._key, self.model = gateway, api_key, model
+        self._max, self._max_for = max_tokens, max_tokens_for or {}
         self._used: dict[str, str] = {}
 
     def _headers(self) -> dict[str, str]:
         raise NotImplementedError
 
-    def _body(self, system: str, question: str, schema: dict[str, Any]) -> dict[str, Any]:
+    def _body(self, system: str, question: str, schema: dict[str, Any], most: int) -> dict[str, Any]:
         raise NotImplementedError
 
     def _read(self, data: dict[str, Any]) -> tuple[str, str, int, int]:
@@ -44,7 +48,8 @@ class LiveLLM:
 
     def complete_json(self, task: str, system: str, payload: dict[str, Any], schema: dict[str, Any],
                       ) -> dict[str, Any]:
-        body = self._body(system, json.dumps(payload, separators=(",", ":")), schema)
+        body = self._body(system, json.dumps(payload, separators=(",", ":")), schema,
+                          self._max_for.get(task, self._max))
         resp = self._send(task, body)
         if resp.status == 429 and (wait := _retry_after(resp)) is not None:
             time.sleep(wait)

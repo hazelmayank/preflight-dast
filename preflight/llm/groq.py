@@ -14,8 +14,8 @@ class GroqLLM(LiveLLM):
     def _headers(self) -> dict[str, str]:
         return {"authorization": f"Bearer {self._key}"}
 
-    def _body(self, system: str, question: str, schema: dict[str, Any]) -> dict[str, Any]:
-        return {"model": self.model, "max_completion_tokens": self._max, "temperature": 0,
+    def _body(self, system: str, question: str, schema: dict[str, Any], most: int) -> dict[str, Any]:
+        return {"model": self.model, "max_completion_tokens": most, "temperature": 0,
                 "reasoning_effort": "low",
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": question}],
                 "response_format": {"type": "json_schema", "json_schema": {

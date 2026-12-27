@@ -144,7 +144,7 @@ Status on 2026-12-27. The tests named here exist and run in CI.
 | P6 | Agent code approves its own request | Controlled by a guard test that fails the build | `test_no_auto_approve.py` |
 | P7 | Secrets appear in tickets, the audit log or the screen | Closed: one redactor that also masks exact learned values | `test_redaction.py`, `test_vault.py` |
 | P8 | Secrets or e-mails are sent to the LLM | Closed: the question holds endpoint, field and parameter names only | `test_live_llm.py`, `test_data_minimisation.py` |
-| P9 | Text in a log, bundle or field name instructs the model | Controlled: closed list of answers, and a person confirms what only the model named | `test_live_llm.py`, `test_invariant_proposals.py` |
+| P9 | Text in a log, bundle or field name instructs the model | Controlled: closed list of answers, and a person confirms what only the model named | `test_live_llm.py`, `test_invariant_proposals.py`, `test_route_mapping.py` |
 | P10 | A crash, a server error or a rate limit is reported as *clean* | Closed: each is inconclusive or an error, never clean, and never closes a ticket | `test_stability.py`, `test_finding_quality.py` |
 | P11 | An identity request reaches a real person's address | Controlled: the scope is the local target only, whose mailbox is synthetic; every address ends in `.test` | `test_gateway.py`, `test_vault.py` |
 | P12 | A hijacked session changes a wallet or a booking | Controlled: payouts, payments and refunds need a named human, and an approval names its persona | `test_plan_scope.py`, `test_plan_approval.py` |
