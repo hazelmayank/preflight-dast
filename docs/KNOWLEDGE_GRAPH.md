@@ -91,6 +91,8 @@ endpoint by its own name or by what it stands for, so nothing changes for an app
   (`docs/SAFETY.md`), so a wrong reading cannot skip an approval, and a finding still needs its passing control
   and two reproductions.
 
+`python -m bench.twin` measures this: it runs the whole loop on our own app under other route names.
+
 ## Across deployments
 
 Each deploy builds a fresh graph and merges it into the stored one:

@@ -1,7 +1,7 @@
 PY ?= python
 TARGET_PORT ?= 8000
 
-.PHONY: install test lint target data demo demo-live bench bench-perf soak up reset clean
+.PHONY: install test lint target data demo demo-live bench bench-perf bench-names soak up reset clean
 
 install:
 	$(PY) -m pip install -r requirements.txt
@@ -36,6 +36,10 @@ bench:
 RUNS ?= 3
 bench-perf:
 	$(PY) -m bench.perf --runs $(RUNS) $(if $(COMPARE),--compare $(COMPARE),) $(if $(LOCK),--lock $(LOCK),)
+
+# How much the agent leans on our route names: the loop on the same app under other names (docs/KNOWLEDGE_GRAPH.md).
+bench-names:
+	$(PY) -m bench.twin
 
 # 20 deploy cycles in one process: RSS, gateway overhead and the audit chain (several minutes).
 soak:
