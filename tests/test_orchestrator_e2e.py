@@ -679,7 +679,7 @@ def test_signals_without_a_new_version_banner_host_errors_and_a_route_only_traff
         _wait_for(lambda: orch.cycles >= 1 and orch.state == "MONITORING", "the first deploy")
         deploy("v1.0.0", "vulnerable", False, features=["ui_banner"])  # text only
         _wait_for(lambda: any("nothing new to test" in m for m in msgs()), "the banner to be skipped")
-        inv["dns"].append({"name": "beta.waypoint.test", "type": "A", "value": "127.0.0.1",
+        inv["dns"].append({"name": "beta.waypoint.test", "type": "A", "value": "203.0.113.25",
                            "service": "waypoint-api"})
         orch.cfg.service_inventory.write_text(yaml.safe_dump(inv))
         os.utime(orch.cfg.service_inventory, (time.time() + 5, time.time() + 5))
@@ -717,6 +717,8 @@ def test_signals_without_a_new_version_banner_host_errors_and_a_route_only_traff
     new_checks = [m for m in msgs()[i:] if m.startswith("INV-") and "normal flow" in m]
     assert new_checks and all("documents" in m for m in new_checks)
     assert any("5xx spike since the last deploy on GET /api/v1/invoices/{invoice_id}" in m for m in msgs())
+    listed = {h["host"]: h["status"] for h in json.loads((out / "inventory.json").read_text())["hosts"]}
+    assert listed["beta.waypoint.test"].startswith("found, not tested")  # also in the inventory report
     flagged = [a for a in _audit(orch, "agent_action") if a.get("action") == "new_host_flagged"]
     assert flagged == [{"action": "new_host_flagged", "hosts": ["beta.waypoint.test"], "tested": False}]
     lines = orch.gw.audit.path.read_text().splitlines()  # never contacted: only the flag names it
