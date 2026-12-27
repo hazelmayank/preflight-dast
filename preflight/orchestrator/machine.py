@@ -674,7 +674,10 @@ class Orchestrator:
                                            "and no longer shows this cause", self.t_detect)
 
     def _actors(self) -> dict[str, dict[str, str]]:
-        return {a.name: {"tenant": a.tenant, "role": a.role} for a in self.cfg.accounts}
+        """Tenant and role of everyone a request can be sent as. A check names its account; a replayed
+        journey names the e-mail that signed in; an identity check names its persona."""
+        return {key: {"tenant": a.tenant, "role": a.role} for a in [*self.cfg.accounts, *self.cfg.personas]
+                for key in (a.name, a.email)}
 
     def _labels(self) -> dict[str, str]:
         return {lab.endpoint: lab.label for lab in self.recon.labels} if self.recon else {}

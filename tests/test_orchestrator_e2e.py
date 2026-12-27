@@ -165,6 +165,9 @@ def test_full_loop_deploy_to_auto_close(rig):
     for t in tickets:
         assert t["owner"]["team"] and t["curl"] and t["suggested_fix"] and t["impact"]
         assert t["severity_reasons"] and t["confidence"] and t["repro"] and t["root_cause_key"]
+        # who it affects: every account, journey e-mail and persona that sent the proof is known
+        roles, tenants = t["scope"]["roles"], t["scope"]["tenants"]
+        assert roles and (tenants or roles == ["anonymous"]), t["id"]
         assert [h["event"] for h in t["history"]] == resolved_by_retest(t)  # was ["opened", "resolved"]
         assert all(h["version"] in ("v1.0.0", "v1.1.0") and h["ts"] for h in t["history"])
         assert t["time_to_fix_s"] >= 0 and t["time_to_retest_s"] >= 0 and t["resolved_on_version"] == "v1.1.0"

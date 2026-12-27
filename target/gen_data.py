@@ -348,8 +348,12 @@ def identity_personas() -> dict[str, dict[str, str]]:
     """The disposable identity-test accounts the identity checks change and give back: the attacker persona
     and every victim, each with the key to its synthetic mailbox and a spare address (with its key) that no
     account uses, for the e-mail change checks."""
+    names = {"T1": "acme", "T2": "beta"}  # the tenant names demo/config.yaml gives the ordinary accounts
+    known = {u.email: {"tenant": names[u.tenant_id], "role": u.role} for u in world.users.values()}
+
     def entry(email: str, n: int | None = None) -> dict[str, str]:
-        e = {"email": email, "password": persona_password(email), "mailbox_key": mailbox_key(email)}
+        e = {"email": email, "password": persona_password(email), "mailbox_key": mailbox_key(email),
+             **known[email]}
         if n is not None:
             spare = f"moved-{n:02d}@spare.test"
             e |= {"spare_email": spare, "spare_mailbox_key": mailbox_key(spare)}

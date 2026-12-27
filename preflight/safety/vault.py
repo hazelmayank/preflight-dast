@@ -101,7 +101,8 @@ class Persona:
     """A disposable identity-test account on the target: the identity checks change it and give it back.
 
     ``mailbox_key`` opens its synthetic mailbox; ``spare_email`` is an address no account uses (with its own
-    mailbox key), for the e-mail change checks. The attacker persona has no spare address."""
+    mailbox key), for the e-mail change checks. The attacker persona has no spare address. ``tenant`` and
+    ``role`` are optional and only shown on tickets."""
 
     name: str
     email: str
@@ -109,9 +110,11 @@ class Persona:
     mailbox_key: str = field(repr=False)
     spare_email: str = ""
     spare_mailbox_key: str = field(default="", repr=False)
+    tenant: str = ""
+    role: str = ""
 
 
-PERSONA_KEYS = {"email", "password", "mailbox_key", "spare_email", "spare_mailbox_key"}
+PERSONA_KEYS = {"email", "password", "mailbox_key", "spare_email", "spare_mailbox_key", "tenant", "role"}
 
 
 def load_personas(path: Path | None) -> list[Persona]:
@@ -134,6 +137,7 @@ def load_personas(path: Path | None) -> list[Persona]:
         if len(e["password"]) < MIN_SECRET_LEN or len(e["mailbox_key"]) < MIN_SECRET_LEN:
             raise VaultError(f"{path}: persona {name!r}: password or mailbox key too short to be masked")
         out.append(Persona(str(name), e["email"], e["password"], e["mailbox_key"],
-                           e.get("spare_email", ""), e.get("spare_mailbox_key", "")))
+                           e.get("spare_email", ""), e.get("spare_mailbox_key", ""),
+                           e.get("tenant", ""), e.get("role", "")))
     learn(*(v for p in out for v in (p.password, p.mailbox_key, p.spare_mailbox_key) if v))
     return out
