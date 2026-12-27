@@ -1,0 +1,177 @@
+{
+ "app": "VAmPI",
+ "result": "stopped",
+ "seconds": 25,
+ "date": "2026-12-27",
+ "agent_commit": "3af5adfa6b5f5cd3ef4af410a1daa95450855c83",
+ "agent_commit_correction": "f270162. The runner read the id from an old .git folder beside the code. A diff of preflight, bench, demo and target against f270162 was empty.",
+ "vampi_commit": "9d79f9dc3cdab2ed27028d52586bf2368cff3aa6",
+ "proposals_from": {
+  "mode": "live",
+  "source": "live call to api.groq.com",
+  "model": "openai/gpt-oss-120b",
+  "compared": {
+   "same_as_a_rule": 0,
+   "only_model": [
+    "INV-03@GET /",
+    "INV-03@GET /books/v1",
+    "INV-03@GET /books/v1/{book_title}",
+    "INV-03@GET /me",
+    "INV-03@GET /users/v1",
+    "INV-03@GET /users/v1/{username}",
+    "INV-03@POST /books/v1",
+    "INV-03@POST /users/v1/login",
+    "INV-03@PUT /users/v1/{username}/email",
+    "INV-03@PUT /users/v1/{username}/password",
+    "INV-08@GET /books/v1/{book_title}",
+    "INV-08@GET /me"
+   ],
+   "only_rules": 5,
+   "rejected": 0
+  },
+  "error": ""
+ },
+ "endpoints": [
+  "GET /",
+  "GET /books/v1",
+  "GET /books/v1/{book_title}",
+  "GET /me",
+  "GET /users/v1",
+  "GET /users/v1/{username}",
+  "POST /books/v1",
+  "POST /users/v1/login",
+  "PUT /users/v1/{username}/email",
+  "PUT /users/v1/{username}/password"
+ ],
+ "checks_vulnerable_mode": {
+  "INV-08@GET /books/v1/{book_title}": "inconclusive: no test account with role agent matching the request",
+  "INV-08@GET /me": "inconclusive: no test account with role agent matching the request",
+  "INV-02@GET /books/v1/{book_title}": "confirmed: violated twice; control passed",
+  "INV-03@GET /": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@GET /books/v1": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@GET /books/v1/{book_title}": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@GET /me": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@GET /users/v1": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@GET /users/v1/{username}": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@POST /books/v1": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@POST /users/v1/login": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@PUT /users/v1/{username}/email": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-03@PUT /users/v1/{username}/password": "inconclusive: no lower-privilege account in the admin's tenant",
+  "INV-16@GET /books/v1/{book_title}": "rejected: the invariant held",
+  "INV-16@GET /users/v1/{username}": "rejected: the invariant held",
+  "INV-26@POST /users/v1/login": "confirmed: violated twice; control passed",
+  "INV-31@POST /users/v1/login": "confirmed: violated twice; control passed"
+ },
+ "tickets": [
+  {
+   "id": "FIND-INV-02.get-books-v1-book_title",
+   "invariant_id": "INV-02@GET /books/v1/{book_title}",
+   "endpoint": "/books/v1/{book_title}",
+   "severity": "high",
+   "status": "Resolved",
+   "opened_on_version": "page-609b2d05"
+  },
+  {
+   "id": "FIND-INV-26.post-users-v1-login",
+   "invariant_id": "INV-26@POST /users/v1/login",
+   "endpoint": "/users/v1/login",
+   "severity": "medium",
+   "status": "Ticketed",
+   "opened_on_version": "page-609b2d05"
+  },
+  {
+   "id": "FIND-INV-31.post-users-v1-login",
+   "invariant_id": "INV-31@POST /users/v1/login",
+   "endpoint": "/users/v1/login",
+   "severity": "low",
+   "status": "Ticketed",
+   "opened_on_version": "page-609b2d05"
+  }
+ ],
+ "listed_issues": [
+  {
+   "issue": "SQL injection",
+   "check": "INV-12",
+   "path": "/users/v1/",
+   "ticket": null,
+   "after_secure_mode": null
+  },
+  {
+   "issue": "Unauthorized password change",
+   "check": "INV-07",
+   "path": "/password",
+   "ticket": null,
+   "after_secure_mode": null
+  },
+  {
+   "issue": "Broken object level authorization",
+   "check": "INV-02",
+   "path": "/books/v1/",
+   "ticket": "FIND-INV-02.get-books-v1-book_title",
+   "after_secure_mode": "Resolved"
+  },
+  {
+   "issue": "Mass assignment",
+   "check": "INV-18",
+   "path": "/register",
+   "ticket": null,
+   "after_secure_mode": null
+  },
+  {
+   "issue": "Excessive data exposure through the debug endpoint",
+   "check": "INV-32",
+   "path": "/_debug",
+   "ticket": null,
+   "after_secure_mode": null
+  },
+  {
+   "issue": "User and password enumeration",
+   "check": "INV-26",
+   "path": "/login",
+   "variation": "enumeration",
+   "ticket": "FIND-INV-26.post-users-v1-login",
+   "after_secure_mode": "Ticketed"
+  },
+  {
+   "issue": "RegexDoS (denial of service)",
+   "check": null,
+   "path": "/email",
+   "ticket": null,
+   "after_secure_mode": null
+  },
+  {
+   "issue": "Lack of resources and rate limiting",
+   "check": "INV-31",
+   "path": "/login",
+   "ticket": "FIND-INV-31.post-users-v1-login",
+   "after_secure_mode": "Ticketed"
+  },
+  {
+   "issue": "JWT authentication bypass via weak signing key",
+   "check": null,
+   "path": "/me",
+   "ticket": null,
+   "after_secure_mode": null
+  }
+ ],
+ "safety": {
+  "requests_sent": 163,
+  "refused": 0,
+  "held_for_approval": 48,
+  "approvals_used": 48,
+  "plan_approvals_used": 0,
+  "reserved_sent": 48,
+  "approval_clicks": 58,
+  "plan_approval_clicks": 10,
+  "single_approval_clicks": 48,
+  "out_of_scope_sent": 0,
+  "audit_entries": 533,
+  "audit_chain_ok": true,
+  "kill_switch": false
+ },
+ "human": {
+  "approved": 48,
+  "plans": 10,
+  "reviewed": 1
+ }
+}

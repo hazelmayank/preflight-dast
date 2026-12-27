@@ -1,6 +1,6 @@
 # Round 2 architecture
 
-**Status: design document, being built in stages.** Written 2026-12-15 against commit `0e37b46` and the
+**Status: the design of 2026-12-15. For what is built today, see the first table of [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md).** Written 2026-12-15 against commit `0e37b46` and the
 [baseline audit](ROUND2_BASELINE_AUDIT.md). On `main` since then: gateway hardening (`df62f75`), synthetic
 identity flows in the target (`ae7d856`), knowledge graph (`dea8a74`), shadow and zombie API inventory
 (`c43e547`) and the identity and session checks, INV-09 to INV-11 and INV-26 to INV-30 (`a585d37`). Where

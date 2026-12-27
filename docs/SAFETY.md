@@ -37,9 +37,9 @@ engages the kill switch.
 
 | | Target | LLM channel |
 |---|---|---|
-| Host | `127.0.0.1`, `localhost`, Compose service `target` | `api.anthropic.com` |
+| Host | `127.0.0.1`, `localhost`, Compose service `target` | `api.anthropic.com` or `api.groq.com` |
 | Scheme, port | http, 8000 (18000 to 18099 for test suites) | https, 443 |
-| Methods, path | the usual seven, any path but `/_deploy` and `/_fixtures` | POST `/v1/messages` |
+| Methods, path | the usual seven, any path but `/_deploy` and `/_fixtures` | POST, and one fixed path per host: `/v1/messages` or `/openai/v1/chat/completions` |
 | Default in `scope.yaml` | loopback, port 8000 | nothing allowed |
 
 Port 8001, the control room, is outside the ceiling on purpose: the agent cannot reach the page where a
@@ -115,6 +115,8 @@ instead. ZAP is run separately, against the same synthetic target, only as a com
   `reserved_actions.yaml` before a run removes that approval. `test_no_auto_approve.py` checks the shipped file.
 - Someone who can rewrite both `audit.jsonl` and `audit.jsonl.head` while no run is active can forge the
   log. Detecting that needs a signing key or a remote copy.
+- The control room has no login. It listens on this computer only and refuses a decision sent from another
+  website or from the target's own pages, but a person at this computer can type any name.
 - A plan approval binds personas by the actor name the client declares for each request (the persona whose
   credential it sends), not by inspecting the credential.
 
@@ -128,7 +130,8 @@ sends or receives is remembered in memory and masked wherever it later appears, 
 ## LLM channel
 
 LLM calls use `channel="llm"` on the same gateway: https POST to a host in `llm_hosts` only. That list
-is **empty by default**, so the demo (recorded replay) never touches it. It shares the kill switch and
+is **empty by default**, so the demo (recorded replay) never touches it. A live run opts in with its own scope
+file (`demo/live.scope.yaml`) and a key from the environment. It shares the kill switch and
 audit chain but has its own destination policy, rate limit and health state (`llm:` in `limits.yaml`); prompt bodies are logged as short redacted previews. Prompt version,
 model and provenance are logged for every LLM action (`agent_action` events).
 

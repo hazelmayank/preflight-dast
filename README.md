@@ -6,25 +6,30 @@
 · Repo: <https://github.com/hazelmayank/preflight-dast>
 
 Preflight is a release-safety verification harness for a B2B travel platform. When a deploy lands it
-detects the change, maps the API with no spec, and has an LLM **propose which business invariants
-apply to which endpoints**. A human confirms them. Each invariant becomes a deterministic property
-check: run the normal flow, make one controlled variation, assert the safe behaviour. A finding is
-declared only by code, after the violation **reproduces twice against a passing control**. It is then
-priced in business terms, routed to an owner, and **auto-retested after the fix**. Everything runs
-only against our own synthetic target, through one safety gateway (scope allowlist, rate limit,
-human approval queue, kill switch, hash-chained audit log).
+detects the change, maps the API with no spec, and **proposes which business rules apply to which
+endpoints**: the team's own rules always, and a language model if you switch one on. A human confirms
+them. Each rule becomes a deterministic property check: run the normal flow, make one controlled
+variation, assert the safe behaviour. A finding is declared only by code, after the violation
+**reproduces twice against a passing control**. It is then priced in business terms, routed to an
+owner, and **auto-retested after the fix**. Everything runs only against local test apps with synthetic
+data, through one safety gateway (scope allowlist, rate limit, human approval queue, kill switch,
+hash-chained audit log).
 
-> **Status: v1 complete (synthetic target), runs end to end.** 35 catalogued invariants (`INV-01`–`INV-35`),
-> 7-view control room, committed synthetic ground truth (`bench/ground_truth.yaml`), recorded-replay LLM.
-> Honest numbers and limits are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+> **Status (27 December 2026): complete, runs end to end, offline.** 35 catalogued rules (`INV-01` to `INV-35`)
+> in the 8 classes of the problem statement, and a control room that shows the brief's reference architecture live.
+> Account takeover is proven step by step. On our own app it finds 27 of 28 planted issues with no false
+> positives. On VAmPI, a public app we did not write, the first full run found 3 of 9.
+>
+> Start here: [problem statement, line by line](docs/PS_COVERAGE.md) · [benchmarks](docs/BENCHMARKS.md) ·
+> [runs on third-party software](docs/EXTERNAL_RUNS.md) · [safety](docs/SAFETY.md)
 
 ## Quickstart
 
 ```bash
 cp .env.example .env   # optional overrides
 make install        # python deps (3.11+)
-make test           # 1,360+ tests incl. egress / seed-isolation / no-auto-approve / ceiling guards
-make demo           # the full loop, offline, ~96s; prints a scoreboard
+make test           # 1,400+ tests incl. egress / seed-isolation / no-auto-approve / ceiling guards
+make demo           # the full loop, offline, about 100 s; prints a scoreboard
 make demo-live      # same, keeps the control room up at http://127.0.0.1:8001 (Ctrl-C to stop)
 make demo-live MANUAL=1   # no scripted operator: you confirm and approve in the UI
 make bench          # recall/precision/F1 against bench/ground_truth.yaml (synthetic)
@@ -37,7 +42,7 @@ make reset          # reset only synthetic demo data and runtime outputs
 Every run writes `out/metrics.json`: wall time, time per orchestrator state, deploy → detected /
 first proof / checks done for each deploy, requests sent and held, and peak memory.
 
-**What `make demo` does (96 s in the published run; it fails if it takes over 300 s):** starts the
+**What `make demo` does (about 100 s; it fails if it takes over 300 s):** starts the
 synthetic target and the control room, then ships four deploys and reacts to each one.
 
 1. `v1.0.0` (vulnerable): detects it, maps 39 endpoints with no spec (two *zombie*, the v0 booking read and
@@ -46,7 +51,8 @@ synthetic target and the control room, then ships four deploys and reacts to eac
    confirm them, runs them and files tickets.
 2. `v1.1.0` (every planted bug fixed): re-runs each stored reproduction, closes the tickets, then sweeps
    every check on the fixed build (0 false positives).
-3. `v1.2.0`: two new endpoints, each with a planted bug.
+3. `v1.2.0`, announced by a signed CI/CD webhook with release notes (a forged one is refused): two new
+   endpoints, each with a planted bug. A new host also appears in the DNS inventory: it is listed, never tested.
 4. `v1.3.0`: fixes those two, but a refactor brings the refund bug back (its ticket reopens) and adds a
    refund race.
 
@@ -61,7 +67,7 @@ The scripted stand-in for the human is called `demo-operator` and is announced o
 
 ## Architecture
 
-LLM steps (dashed) only **propose**. Deterministic steps (solid) decide. Every request leaves
+The proposal step (dashed) only **proposes**. Deterministic steps (solid) decide. Every request leaves
 through the gateway.
 
 ```mermaid
@@ -70,7 +76,7 @@ flowchart LR
     O --> R["Recon<br/>bundle · HAR · logs, no spec"]
     R --> I["Inventory<br/>active / zombie / shadow + OpenAPI"]
     R --> KG["Knowledge graph<br/>roles · tenants · params · workflows<br/>kept across deploys"]
-    R --> P["Invariant proposer<br/>LLM: which invariant, which endpoint"]
+    R --> P["Proposer<br/>team rules, optional LLM:<br/>which rule, which endpoint"]
     P --> V1{{"schema validation<br/>+ catalogue check"}}
     V1 --> H{{"Human confirms<br/>(low confidence queued)"}}
     H --> PL["Planner<br/>code: one plan per confirmed invariant"]
@@ -103,7 +109,7 @@ sequenceDiagram
     autonumber
     participant CI as CI/CD (demo)
     participant O as Orchestrator
-    participant L as LLM (recorded replay)
+    participant L as Proposer (rules + recorded replay)
     participant H as Human
     participant G as Safety gateway
     participant T as Target app
@@ -228,7 +234,8 @@ Details: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Benchmarks (seeded synthetic target)
 
-Measured on commit `73adabd` (`make demo && make bench`, see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+Measured on commit `f270162`, 2026-12-27: three demo runs from a fresh clone, all passed. Times are the median of the
+three (`bench/results/perf_f270162.json`), the rest is the same in every run:
 
 | Metric | Result |
 |---|---|
@@ -236,32 +243,37 @@ Measured on commit `73adabd` (`make demo && make bench`, see [docs/BENCHMARKS.md
 | Planted scenarios (`bench/scenarios.yaml`) | **12 / 12** (caught on `v1.0.0`–`v1.3.0`) |
 | Precision / F1 | **100%** (`39/39` matched, `0` unmatched) / **0.9818** |
 | False positives on the fixed build | **0** |
-| Deploy to first proof | **3.9 s** |
+| Deploy to first proof | **4.9 s** (4.8 to 5.2) |
+| Whole demo, four deploys | **100.6 s** (99.5 to 100.9) |
 | Tickets auto-closed after the fix | **37 / 39** (2 open from `v1.3.0` refactor) |
 | Out-of-scope requests sent | **0** |
-| Audit chain valid | **True** (3,529 entries) |
+| Audit chain valid | **True** (about 3,490 entries) |
 
 Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Limitations (stated before a judge asks)
 
 - **Not blind.** The target and its seeded issues were written by the team that built the agent. These
-  numbers are a regression score. The planned blind runs (OWASP crAPI, VAmPI, a teammate-seeded app)
-  have **not** been run in full.
-- **The LLM step is a replay of hand-authored fixtures** in `demo/recordings/`, labelled as such in the
-  UI, the audit log and the benchmarks. A live model is opt-in: set `GROQ_API_KEY` or `ANTHROPIC_API_KEY`
-  and run `python -m demo.run_demo --llm groq` (or `anthropic`). It sees endpoint, field and parameter names,
-  never values, and can only name a catalogued check for a known endpoint. A check that only the model named
-  waits for its own human decision. Its answers are saved in `out/llm/`. No run with a real model has been
-  measured yet, so model quality is unmeasured.
+  numbers are a regression score. Nobody outside the team has planted bugs for us, and OWASP crAPI has not
+  been run.
+- **Lower coverage on other apps.** On VAmPI the whole loop ran from a config file and a recording of two users,
+  and the first run found 3 of the 9 flaws in its README ([docs/EXTERNAL_RUNS.md](docs/EXTERNAL_RUNS.md)).
+- **The default demo replays one real model answer; it does not call a model.** The recording
+  (`demo/recordings/live/`) is the unedited answer that `openai/gpt-oss-120b` gave through Groq on 2026-12-27,
+  mistakes included. The UI, the audit log and the benchmarks call it a replay. For a live call, set
+  `GROQ_API_KEY` or `ANTHROPIC_API_KEY` and run `python -m demo.run_demo --llm groq` (or `anthropic`). The model
+  sees endpoint, field and parameter names, never values, and can only name a catalogued check for a known
+  endpoint. A check that only the model named waits for its own human decision.
+- **The model added no finding of its own.** In that run 24 of its suggestions matched our rules, 3 were refused by
+  validation, and the 3 that only the model made ended inconclusive. On VAmPI it suggested 12 checks and all of them ended
+  inconclusive. This is a small sample, not a quality claim
+  ([docs/EXTERNAL_RUNS.md](docs/EXTERNAL_RUNS.md)).
 - **No model is needed.** `python -m demo.run_demo --llm none` runs the same loop on the team's
   `knowledge.yaml` rules alone. If a model fails in the middle of a run, the run goes on with those rules and
   the earlier decisions, and the UI says so.
 - **Known gaps in coverage.** NoSQL, command and header injection and CSRF have no check. Reset token
   expiry (`S26`) has a check but is not proven in one run. INV-04 and INV-07 are clean on the vulnerable
   build because the target already enforces those rules.
-- **It has only run in full on our own target.** The watcher needs `/_version` and a front-end bundle, so on
-  VAmPI only a read-only probe worked (see `docs/BENCHMARKS.md`).
 - Recon reads a regex-parsed bundle, a recorded HAR and logs. The knowledge graph adds a read-only
   role crawl of the bundle's calls and OPTIONS introspection (see `docs/KNOWLEDGE_GRAPH.md`); there is
   no headless browser.
@@ -282,8 +294,8 @@ seeds/       defender-only ground truth (git-ignored)
 demo/        make demo runner, config, recorded LLM responses
 bench/       scorer that compares tickets with the ground truth
 tests/       unit tests, live end-to-end tests, and the build-failing guards
-docs/        ARCHITECTURE, SAFETY, BENCHMARKS, DEMO_SCRIPT, KNOWLEDGE_GRAPH, INVENTORY,
-             Round 2: ROUND2_ARCHITECTURE, ROUND2_BASELINE_AUDIT, IDENTITY_THREAT_MODEL, ACCEPTANCE_MATRIX
+docs/        PS_COVERAGE, ARCHITECTURE, SAFETY, BENCHMARKS, EXTERNAL_RUNS, DEMO_SCRIPT, KNOWLEDGE_GRAPH,
+             INVENTORY, Round 2 design: ROUND2_ARCHITECTURE, ROUND2_BASELINE_AUDIT, IDENTITY_THREAT_MODEL, ACCEPTANCE_MATRIX
 tools/       optional helpers run by a person, outside the agent (per-role browser HAR recorder)
 ```
 
