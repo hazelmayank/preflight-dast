@@ -17,6 +17,7 @@ import re
 from typing import Any
 
 from preflight.discovery.invariant_schema import CheckPlan
+from preflight.recon.api_map import path_params
 
 from .client import Exchange, Inconclusive
 from .identity_checks import label, reads_as, route, sign_in
@@ -61,31 +62,64 @@ def _rows(ex: Exchange) -> int | None:
     return None
 
 
+# RFC 3986 unreserved characters; everything else is percent-encoded so the path is a legal URL. We do
+# this here rather than import urllib (a network module the egress guard forbids outside the gateway).
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def _pct(text: str) -> str:
+    return "".join(c if c in _UNRESERVED else "".join(f"%{b:02X}" for b in c.encode("utf-8")) for c in text)
+
+
+def _inject_path(template: str, concrete: str, suffix: str) -> str:
+    """``concrete`` with ``suffix`` percent-encoded onto every path-parameter segment."""
+    out = []
+    for t, c in zip(template.split("/"), concrete.split("?")[0].split("/"), strict=False):
+        out.append(_pct(c + suffix) if t.startswith("{") and t.endswith("}") else c)
+    return "/".join(out)
+
+
 def inv12_sql_injection(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
     idx = ctx.flow.find("GET", plan.endpoint)
     params = {k: v for k, v in ctx.flow.steps[idx].query.items() if isinstance(v, str) and v}
-    if not params:
-        raise Inconclusive("the recorded request has no text query parameter to vary")
+    has_path_id = bool(path_params(plan.endpoint))
+    if not params and not has_path_id:
+        raise Inconclusive("the recorded request has no text query parameter or path id to vary")
     req = ctx.flow.request_for(ctx.flow.prepare(idx, purpose=plan.invariant_id), idx)
+    control_ok = True if with_control else None
 
-    def send(query: dict[str, str], text: str) -> Exchange:
-        return ctx.call("GET", req.path, token=req.token, params=query, label=text, actor=req.session or "")
+    def get(path: str, query: dict[str, str] | None, text: str) -> Exchange:
+        return ctx.call("GET", path, token=req.token, params=query, label=text, actor=req.session or "")
 
-    base = send(params, "normal: the recorded query")
-    n = _rows(base)
-    if not base.ok or not n:
-        return _result(plan, [], False if with_control else None, [], [base])
-    for name in sorted(params)[:MAX_PARAMS]:
-        yes = send({**params, name: params[name] + TRUE_SUFFIX},
-                   label("boolean", f"{name} with an always-true condition added"))
-        no = send({**params, name: params[name] + FALSE_SUFFIX},
-                  label("boolean", f"{name} with an always-false condition added"))
-        # Injected: the true condition gives back exactly the normal rows, the false one gives none. A
-        # parameterised query treats both as an unknown value and finds nothing for either.
-        if yes.ok and no.ok and _rows(yes) == n and _rows(no) == 0:
-            return _result(plan, ["boolean"], True if with_control else None, [yes, no], [base],
-                           parameter=name, rows_normal=n, rows_true=n, rows_false=0)
-    return _result(plan, [], True if with_control else None, [], [base])
+    base = get(req.path, params or None, "normal: the recorded request")
+    if params:  # a query parameter: an always-true condition keeps the rows, an always-false one drops them
+        n = _rows(base)
+        if not base.ok or not n:
+            control_ok = False if with_control else None
+        else:
+            for name in sorted(params)[:MAX_PARAMS]:
+                yes = get(req.path, {**params, name: params[name] + TRUE_SUFFIX},
+                          label("boolean", f"{name} with an always-true condition added"))
+                no = get(req.path, {**params, name: params[name] + FALSE_SUFFIX},
+                         label("boolean", f"{name} with an always-false condition added"))
+                # A parameterised query treats both suffixes as an unknown value and finds nothing for either.
+                if yes.ok and no.ok and _rows(yes) == n and _rows(no) == 0:
+                    return _result(plan, ["boolean"], control_ok, [yes, no], [base],
+                                   parameter=name, rows_normal=n, rows_true=n, rows_false=0)
+    if has_path_id and base.ok:  # a path id: an always-true condition returns the same record, false none
+        ref = base.json()
+        yes = get(_inject_path(plan.endpoint, req.path, TRUE_SUFFIX), None,
+                  label("boolean_path", "the id with an always-true condition added"))
+        no = get(_inject_path(plan.endpoint, req.path, FALSE_SUFFIX), None,
+                 label("boolean_path", "the id with an always-false condition added"))
+        # Injected: the true id returns the real record, the false id returns nothing. A parameterised query
+        # treats the whole value as one id and finds no record for either suffix.
+        if ref is not None and yes.ok and yes.json() == ref and not (no.ok and no.json() == ref):
+            return _result(plan, ["boolean_path"], control_ok, [yes, no], [base],
+                           parameter=path_params(plan.endpoint)[0])
+    if with_control and not base.ok:
+        control_ok = False
+    return _result(plan, [], control_ok, [], [base])
 
 
 # -- INV-13 the server never fetches an internal address for a client (SSRF) ---------------------------

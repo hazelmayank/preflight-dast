@@ -51,10 +51,13 @@ def test_a_refund_check_asks_for_its_journey_and_its_trials(ctx):
     assert plan_request(ctx, plan("INV-01", "refund_bound", "POST", BOOKING + "/refunds"), 1)["budget"] == 6
 
 
-def test_the_ownership_check_adds_only_an_agent_of_another_agency(ctx):
+def test_the_ownership_check_adds_every_account_of_another_agency(ctx):
+    # the check sends the change as one account from a different agency (an agent if there is one, else
+    # whoever it has, as on an app whose only accounts are admins); the plan covers each candidate.
     req = plan_request(ctx, plan("INV-07", "ownership_modify", "POST", BOOKING + "/cancel"), trials=2)
     assert shape(req) == ([("POST", BOOKING + "/pay"), ("POST", BOOKING + "/cancel")],
-                          ["admin@acme.test", "agent@acme.test", "beta_agent"], 6)
+                          ["admin@acme.test", "agent@acme.test", "beta_admin", "beta_agent",
+                           "beta_sub_agent"], 6)
 
 
 def test_a_role_boundary_check_on_a_reserved_action_asks_for_its_roles_in_one_tenant(ctx):

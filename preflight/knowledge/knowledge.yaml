@@ -61,6 +61,8 @@ applicability:
     - {methods: [POST], path: '/ticket$'}
   INV-07:
     - {methods: [POST, PUT, PATCH, DELETE], path_param: true, path: '/bookings/'}
+    # a write to a resource the account named in the path owns (another user's password or e-mail)
+    - {methods: [POST, PUT, PATCH, DELETE], path: '/(users|accounts|members|staff)/(v\d+/)?\{[a-z_]+\}/[a-z_-]+$'}
   INV-08:
     - {methods: [GET], path: '/invoices/\{[a-z_]+\}$'}   # the clean control read, see parameters: below
     - methods: [GET]
@@ -76,6 +78,8 @@ applicability:
     - {steps: [password_reset.confirm]}
   INV-12:
     - {steps: [booking_lifecycle.search]}
+    # a record read by an id in the path: the id value itself may reach the query (a user lookup)
+    - {methods: [GET], path: '/(users|accounts|members|staff)/(v\d+/)?\{[a-z_]+\}$'}
   INV-13:
     - {methods: [POST], path: '/test-connection$'}
   INV-14:
