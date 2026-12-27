@@ -377,6 +377,7 @@ class Gateway:
         exactly that path is a sign-in, whatever it is called, unless a reserved rule names it."""
         out = Path(out_dir)
         self._clock, self._sleep, self._resolver = clock, sleep, resolver
+        self._wall_clock = wall_clock
         self.killswitch = KillSwitch(out / "KILL")
         torn = AuditLog.set_aside_torn_tail(out / "audit.jsonl")  # a crash mid-write, nothing else
         # Read the log once: the pass that verifies the chain also collects the approvals and plan approvals
@@ -549,10 +550,12 @@ class Gateway:
         finally:
             self._together.gate = None
 
-    def _release_together(self, ctx: dict, attempt: _Attempt) -> None:
+    def _release_together(self, ctx: dict, attempt: _Attempt) -> dict[str, float]:
+        """Wait for the other copies. Returns ``left_at`` for the response entry: the ``request`` entry is
+        written before the wait, so its time says when the copy was recorded, not when it left."""
         gate = getattr(self._together, "gate", None)
         if gate is None:
-            return
+            return {}
         try:
             gate.wait(timeout=self._together.wait_s)
         except threading.BrokenBarrierError:
@@ -562,6 +565,7 @@ class Gateway:
                                      "not sent")
             raise TransportError("the copies meant to leave together did not all get through") from None
         self._guard_kill(ctx)  # the kill switch may have been pressed while this copy waited
+        return {"left_at": round(self._wall_clock(), 6)}
 
     def _guard_kill(self, ctx: dict) -> None:
         if self.killswitch.is_engaged():
@@ -917,14 +921,14 @@ class Gateway:
             body=redact_text(body.decode("utf-8", errors="replace"),
                              300 if ctx["channel"] == "llm" else 1000) if body else "", **ctx,
         )
-        self._release_together(ctx, attempt)
+        left = self._release_together(ctx, attempt)
         self.stats["sent"] += 1
         start = self._clock()
         attempt.maybe_delivered = True
         try:
             status, rheaders, data, truncated = self._exchange(request, limits, start)
         except KillSwitchEngaged as exc:
-            self.audit.append("response", id=rid, error="KillSwitchEngaged", detail=f"aborted: {exc}")
+            self.audit.append("response", id=rid, error="KillSwitchEngaged", detail=f"aborted: {exc}", **left)
             raise
         except httpx.HTTPError as exc:
             if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout):
@@ -932,7 +936,7 @@ class Gateway:
             elapsed = (self._clock() - start) * 1000
             self._note_health(ch, elapsed, True, ctx)
             self.audit.append("response", id=rid, error=type(exc).__name__, detail=str(exc),
-                              elapsed_ms=round(elapsed, 1))
+                              elapsed_ms=round(elapsed, 1), **left)
             raise TransportError(f"{type(exc).__name__}: {exc}") from exc
 
         elapsed = (self._clock() - start) * 1000
@@ -943,7 +947,7 @@ class Gateway:
             truncated=truncated,
             headers=redact_headers({k: v for k, v in rheaders.items()
                                     if k.lower() in ("content-type", "location", "set-cookie")}),
-            body=redact_text(data.decode("utf-8", errors="replace")),
+            body=redact_text(data.decode("utf-8", errors="replace")), **left,
         )
         attempt.response = GatewayResponse(status, rheaders, data, elapsed, rid, dest.url, truncated)
         return attempt.response

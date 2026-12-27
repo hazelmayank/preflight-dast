@@ -307,6 +307,11 @@ def test_copies_released_together_are_all_checked_then_all_sent(policy, tmp_path
         w.join(10)
     assert out == [200, 200] and len(seen) == 2 and gw.stats["sent"] == 2
     assert gw.send("GET", BASE + "/api/v1/me").status == 200  # outside the block: no waiting
+    answers = [e for e in events(gw) if e["event"] == "response"]
+    records = [e["ts"] for e in events(gw) if e["event"] == "request"]
+    assert ["left_at" in a["data"] for a in answers] == [True, True, False]
+    # both copies were recorded before either one left
+    assert max(records[:2]) <= min(a["data"]["left_at"] for a in answers[:2])
 
 
 def test_a_copy_whose_partner_never_arrives_is_recorded_and_not_sent(policy, tmp_path):

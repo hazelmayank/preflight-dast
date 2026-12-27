@@ -402,8 +402,13 @@ def _race_found(live, api_map_dict, tmp_path, rps: float) -> None:
                          endpoint="/api/v1/bookings/{booking_id}/refunds")
         v = verify(ctx, race)
         assert v.status == "confirmed", v.reason
-        ts = [e["ts"] for e in map(json.loads, gw.audit.path.read_text().splitlines())
-              if e["event"] == "request" and "sent together" in e["data"].get("purpose", "")]
+        # when each copy left, not when it was recorded: a slow disk spaces the records, not the copies
+        copies = [c["id"] for c in _together(gw)]
+        left = {e["data"]["id"]: e["data"]["left_at"]
+                for e in map(json.loads, gw.audit.path.read_text().splitlines())
+                if e["event"] == "response" and "left_at" in e["data"]}
+        assert set(left) == set(copies)
+        ts = [left[c] for c in copies]
         pairs = list(zip(ts[::2], ts[1::2], strict=True))
         assert len(pairs) == 2 and all(abs(a - b) < RACE_WINDOW_S for a, b in pairs), pairs  # in window
     finally:
