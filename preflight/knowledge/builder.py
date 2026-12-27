@@ -30,6 +30,7 @@ from preflight.recon.api_map import ApiMap, current_versions, looks_like_id, pat
 from preflight.recon.crawler import CrawlReport
 from preflight.recon.har_parser import Step
 from preflight.recon.introspect import IntrospectionReport
+from preflight.recon.profile import DEFAULT_PROFILE
 from preflight.recon.router_dump import DeclaredRoute
 from preflight.safety import ceiling
 from preflight.safety.redaction import is_sensitive_key
@@ -53,6 +54,7 @@ class Evidence:
     routes: list[DeclaredRoute] | None = None
     inventory: ServiceInventory | None = None
     confirmed: list[tuple[str, str, str]] = field(default_factory=list)  # (invariant id, method, path)
+    owner_field: str = DEFAULT_PROFILE.owner_field  # the response field that says whose a record is
 
 
 def _type(value: Any) -> str:
@@ -140,7 +142,7 @@ class _Builder:
                 last_seen_in_logs=(lab.last_seen or None) if lab else None,
                 statuses=sorted(e.statuses) if e else [], router_name=declared.get(key),
                 response_fields=sorted(self.fields.get(key, ())),
-                tenant_scoped="tenant_id" in self.fields.get(key, ()),
+                tenant_scoped=self.ev.owner_field in self.fields.get(key, ()),
                 roles_allowed=sorted(self.allowed.get(key, ())), roles_denied=sorted(denied),
                 needs_auth=needs, auth_basis=basis, anonymous_access=anon, anonymous_status=anon_status,
                 allowed_methods=list(intro.allowed_methods(path) or ()) or None if intro else None,
@@ -328,6 +330,8 @@ def _matches(sel: Selector, key: str, ep: dict[str, Any], step_map: dict[str, se
     if sel.path_param is not None and bool(path_params(ep["path"])) != sel.path_param:
         return False
     if sel.response_fields_any and not set(sel.response_fields_any) & set(ep["response_fields"]):
+        return False
+    if sel.names_owner is not None and bool(ep.get("tenant_scoped")) != sel.names_owner:
         return False
     if sel.newer_version is not None and bool(ep.get("newer_version")) != sel.newer_version:
         return False

@@ -76,7 +76,8 @@ class KnowledgeKeeper:
                          else "active discovery started over: the API map changed since it was interrupted")
         try:
             report = _safely("role crawl", notes, crawl, self.client, self.cfg.accounts, recon.amap,
-                             d.crawl.max_requests_per_persona, d.crawl.max_ids_per_template, crawled)
+                             d.crawl.max_requests_per_persona, d.crawl.max_ids_per_template, crawled,
+                             self.cfg.profile)
         except DeployPending as stop:
             self._paused = (sig, getattr(stop, "partial", None), asked)
             raise
@@ -114,7 +115,8 @@ class KnowledgeKeeper:
         inventory = self._inventory(notes)
         crawl_report, intro = self.active(recon, routes, notes) if active else (None, None)
         graph = build_graph(Evidence(recon.amap, recon.labels, recon.steps, self.cfg.accounts, crawl_report,
-                                     intro, routes or None, inventory, confirmed), self.policy)
+                                     intro, routes or None, inventory, confirmed,
+                                     self.cfg.profile.owner_field), self.policy)
         graph.notes.extend(notes)
         merged = merge(self._stored(), graph, version, bundle,
                        datetime.now(UTC).isoformat(timespec="seconds"), active=active, trigger=trigger)

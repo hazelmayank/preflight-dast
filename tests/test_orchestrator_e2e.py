@@ -522,7 +522,7 @@ def test_a_model_that_fails_and_a_target_that_restarts_do_not_end_the_run(rig, m
     threading.Thread(target=human, daemon=True).start()
     down, real = threading.Event(), watcher.version
 
-    def version(client):
+    def version(client, *_):
         if down.is_set():
             raise Inconclusive("connection refused")
         return real(client)
@@ -556,7 +556,7 @@ def test_waiting_for_the_target_ends_with_the_time_limit_and_never_hides_a_polic
     orch.cfg.monitor_timeout_s, orch.cfg.poll_s = 0.3, 0.05
 
     def refuse(exc):
-        def version(client):
+        def version(client, *_):
             raise exc
         return version
 
@@ -571,7 +571,7 @@ def test_the_kill_switch_still_stops_a_run_that_waits_for_the_target(rig, monkey
     orch, _, _, _ = rig
     orch.cfg.monitor_timeout_s = 0
 
-    def version(client):
+    def version(client, *_):
         orch.gw.killswitch.check()
         raise Inconclusive("connection refused")
 

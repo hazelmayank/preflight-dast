@@ -106,6 +106,7 @@ class Selector(_Strict):
     path_param: bool | None = None
     response_fields_any: tuple[str, ...] = ()
     role_split: bool | None = None
+    names_owner: bool | None = None  # its response says whose the record is (`owner_field` of the profile)
     newer_version: bool | None = None  # the map has a newer version of the endpoint (Issue 8)
 
     @field_validator("methods")
@@ -124,7 +125,7 @@ class Selector(_Strict):
     def _not_empty(self) -> Selector:
         if not (self.steps or self.methods or self.path or self.path_param is not None
                 or self.response_fields_any or self.role_split is not None
-                or self.newer_version is not None):
+                or self.newer_version is not None or self.names_owner is not None):
             raise ValueError("an empty selector would match every endpoint")
         return self
 

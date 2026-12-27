@@ -19,6 +19,7 @@ import yaml
 
 from preflight.discovery.invariant_schema import CheckPlan
 from preflight.recon.api_map import current_version
+from preflight.recon.profile import dig
 
 from .client import Exchange, Inconclusive
 from .flow import MONEY_KEY
@@ -61,13 +62,13 @@ def inv02_tenant_isolation(ctx: CheckContext, plan: CheckPlan, with_control: boo
     admin_a = ctx.account("admin", tenant=tenant_a)
     admin_b = ctx.account("admin", tenant=tenant_b)
     tid_a, tid_b = ctx.login(admin_a).tenant_id, ctx.login(admin_b).tenant_id
-    own = foreign = None
+    owner_of, own, foreign = ctx.profile.owner_field, None, None
     for cand in ctx.examples(plan.endpoint):
         path = fill(plan.endpoint, **{param: cand})
         for owner, tid in ((admin_a, tid_a), (admin_b, tid_b)):
             ex = ctx.call(plan.method, path, token=ctx.login(owner).token,
                           label="locate resource", actor=owner.name)
-            if ex.ok and (ex.json() or {}).get("tenant_id") == tid:
+            if ex.ok and dig(ex.json(), owner_of) == tid:
                 if tid == tid_a and own is None:
                     own = cand
                 if tid == tid_b and foreign is None:
@@ -76,16 +77,16 @@ def inv02_tenant_isolation(ctx: CheckContext, plan: CheckPlan, with_control: boo
             break
     if not (own and foreign):
         raise Inconclusive("could not find one resource per tenant to compare")
-    attacker = ctx.account("agent", tenant=tenant_a)
+    attacker = ctx.member(tenant_a)
     token = ctx.login(attacker).token
     proof, control_ok = [], None
     if with_control:
         ex = ctx.call(plan.method, fill(plan.endpoint, **{param: own}), token=token,
                       label="normal: tenant A reads its own resource", actor=attacker.name)
-        control_ok, proof = ex.ok and (ex.json() or {}).get("tenant_id") == tid_a, [ex]
+        control_ok, proof = ex.ok and dig(ex.json(), owner_of) == tid_a, [ex]
     ex = ctx.call(plan.method, fill(plan.endpoint, **{param: foreign}), token=token,
                   label="variation: tenant A reads a tenant B resource", actor=attacker.name)
-    leaked = ex.ok and (ex.json() or {}).get("tenant_id") == tid_b
+    leaked = ex.ok and dig(ex.json(), owner_of) == tid_b
     return _res(plan, leaked, control_ok, [ex], control=proof, cross_tenant=True)
 
 

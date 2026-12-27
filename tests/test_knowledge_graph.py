@@ -21,6 +21,7 @@ from preflight.recon.api_map import ApiMap
 from preflight.recon.har_parser import add_to_map, load_steps
 from preflight.recon.js_parser import add_js_to_map
 from preflight.recon.logs import add_logs_to_map, read_logs
+from preflight.recon.profile import DEFAULT_PROFILE
 from preflight.recon.router_dump import RouterDumpError, load_router_dump, normalize_route
 from target import gen_data
 from target.app import FEATURE_ROUTES, app
@@ -588,7 +589,8 @@ def test_the_keeper_reads_the_stored_graph_once_and_saves_what_reading_it_every_
             ("v2.0.0", ev2, True), ("v3.0.0", evidence, False), ("v3.0.0", evidence, True)]
     when = datetime(2026, 12, 21, tzinfo=UTC)
     monkeypatch.setattr(knowledge, "datetime", SimpleNamespace(now=lambda tz: when))
-    keeper = KnowledgeKeeper(SimpleNamespace(out_dir=tmp_path / "keeper", accounts=[]), client=None,
+    keeper = KnowledgeKeeper(SimpleNamespace(out_dir=tmp_path / "keeper", accounts=[],
+                                              profile=DEFAULT_PROFILE), client=None,
                              policy=policy)
     keeper.path.parent.mkdir()
     monkeypatch.setattr(keeper, "_routes", lambda version, notes: [])

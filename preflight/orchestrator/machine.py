@@ -29,6 +29,7 @@ from preflight.knowledge.inventory import InventoryError, load_inventory
 from preflight.llm import LLMClient, LLMError, load_llm_config
 from preflight.planning.explain import explain
 from preflight.planning.planner import plan_checks
+from preflight.recon.api_map import NO_VALUES
 from preflight.recon.har_parser import load_steps
 from preflight.reporting.retest import retest_tickets
 from preflight.reporting.tickets import TicketStore
@@ -155,7 +156,7 @@ class Orchestrator:
         try:
             while True:
                 try:
-                    live = snap or watcher.poll(self.client)
+                    live = snap or watcher.poll(self.client, self.cfg.profile)
                     if (self.processed is not None and not live.changed_from(self.processed)
                             and not self.triggers):
                         self._to("MONITORING", f"{live.version} was already processed before the restart "
@@ -235,7 +236,7 @@ class Orchestrator:
         while not self._stop.wait(wait):
             try:
                 self.gw.killswitch.check()
-                version = watcher.version(self.client)
+                version = watcher.version(self.client, self.cfg.profile)
             except KillSwitchEngaged:
                 return True  # the main loop meets the stop on its next poll and waits for the release there
             except Blocked:
@@ -251,8 +252,9 @@ class Orchestrator:
 
     def _context(self) -> CheckContext:
         assert self.recon is not None
-        return CheckContext(self.client, Flow(self.client, load_steps(self.cfg.har)),
-                            self.cfg.accounts, self.recon.amap.to_dict(),
+        steps = load_steps(self.cfg.har, profile=self.cfg.profile, roles=self.cfg.roles)
+        return CheckContext(self.client, Flow(self.client, steps, self.cfg.profile),
+                            self.cfg.accounts, self.recon.amap.to_dict(), profile=self.cfg.profile,
                             version=self.snapshot.version if self.snapshot else "", personas=self.personas)
 
     def _cycle(self, snap: watcher.Snapshot) -> None:
@@ -289,7 +291,7 @@ class Orchestrator:
         self._check_hosts()
         self._map()
         self._mark("inventory_ready")
-        self.hot = error_spikes(self.errors.rows())
+        self.hot = error_spikes(self.errors.rows(), learned=self.recon.amap.path_values)
         if self.hot:
             self._to("MAPPING", f"5xx spike since the last deploy on {', '.join(self.hot)}: checked first")
         self._propose()
@@ -540,7 +542,7 @@ class Orchestrator:
             return None
         self._yield_check = (seen, time.monotonic())
         try:
-            live = watcher.version(self.client)
+            live = watcher.version(self.client, self.cfg.profile)
         except Inconclusive:
             return None  # cannot tell now: carry on and ask again later
         return f"deploy {live} detected" if self.snapshot and live != self.snapshot.version else None
@@ -693,10 +695,10 @@ class Orchestrator:
         deadline = time.monotonic() + limit if limit else None
         while not self._stop.is_set():
             self.gw.killswitch.check()
-            snap = watcher.poll(self.client)
+            snap = watcher.poll(self.client, self.cfg.profile)
             # A poll reads the version and the bundle separately, so a deploy landing in between gives a
             # torn snapshot (old version, new bundle). Accept a change only when a second poll agrees.
-            if snap.changed_from(self.snapshot) and watcher.poll(self.client) == snap:
+            if snap.changed_from(self.snapshot) and watcher.poll(self.client, self.cfg.profile) == snap:
                 return snap
             if self.snapshot is not None and self._signals():
                 return self.snapshot
@@ -710,7 +712,8 @@ class Orchestrator:
         inventory does not have: something was deployed that the version and bundle did not show."""
         self._check_hosts()
         rows, known = self.access.rows(), known_endpoints(self.graph)
-        if rows and known is not None and (new := new_routes(rows, known)):
+        learned = self.recon.amap.path_values if self.recon else NO_VALUES
+        if rows and known is not None and (new := new_routes(rows, known, learned)):
             self.triggers.append(f"access log: new route {', '.join(new[:5])}")
             return True
         return False

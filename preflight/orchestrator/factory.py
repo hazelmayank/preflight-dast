@@ -37,7 +37,7 @@ def build(config_path: Path | str, scope_path: Path | str = SCOPE) -> Orchestrat
     provider. Whatever it says, it can only narrow the hard ceiling."""
     cfg = load_config(config_path)
     try:
-        load_steps(cfg.har)  # an unusable HAR stops the run here, before any request is sent
+        load_steps(cfg.har, profile=cfg.profile)  # an unusable HAR stops the run here, before any request
     except HarError as exc:
         raise ConfigError(f"inputs.har: {exc}") from None
     gateway = Gateway(out_dir=cfg.out_dir, scope_path=scope_path)

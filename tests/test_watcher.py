@@ -9,6 +9,7 @@ import pytest
 from preflight.orchestrator import machine
 from preflight.orchestrator.machine import Orchestrator
 from preflight.orchestrator.watcher import Snapshot
+from preflight.recon.profile import DEFAULT_PROFILE
 
 OLD = Snapshot("v1.0.0", "bundle-vulnerable")
 TORN = Snapshot("v1.0.0", "bundle-fixed")  # version read before the deploy, bundle after it
@@ -19,13 +20,14 @@ def _waiter(polls):
     seen = iter(polls)
     calls = []
 
-    def poll(client):
+    def poll(client, *_):
         calls.append(1)
         return next(seen)
 
     killswitch = SimpleNamespace(check=lambda: None)
     orch = SimpleNamespace(snapshot=OLD, client=None, gw=SimpleNamespace(killswitch=killswitch),
-                           cfg=SimpleNamespace(monitor_timeout_s=5, poll_s=0), _stop=threading.Event(),
+                           cfg=SimpleNamespace(monitor_timeout_s=5, poll_s=0, profile=DEFAULT_PROFILE),
+                           _stop=threading.Event(),
                            events=SimpleNamespace(mtime=lambda: 0.0))
     orch._nap = lambda: Orchestrator._nap(orch)  # the real nap; no webhook event ever arrives here
     orch._signals = lambda: False  # no access-log route here: only the version and bundle count
@@ -49,7 +51,7 @@ def test_a_stable_change_is_accepted_after_one_confirming_poll(monkeypatch):
 def test_no_change_times_out_when_a_limit_is_set(monkeypatch):
     orch, _, _ = _waiter([])
     orch.cfg.monitor_timeout_s = 0.05
-    monkeypatch.setattr(machine.watcher, "poll", lambda client: OLD)
+    monkeypatch.setattr(machine.watcher, "poll", lambda client, *_: OLD)
     with pytest.raises(TimeoutError, match="no new deploy within"):
         Orchestrator._wait_for_deploy(orch)
 
@@ -59,7 +61,7 @@ def test_with_no_limit_it_watches_until_stopped(monkeypatch):
     orch.cfg.monitor_timeout_s, orch.cfg.poll_s = 0, 0.01
     t0 = time.monotonic()
 
-    def poll(client):  # watchdog: fail instead of hanging if stop() were ignored
+    def poll(client, *_):  # watchdog: fail instead of hanging if stop() were ignored
         assert time.monotonic() - t0 < 5, "still watching 5 s after stop()"
         return OLD
 
@@ -96,7 +98,8 @@ def test_recon_maps_a_deploy_from_the_bundles_the_watcher_fetched(tmp_path):
     (tmp_path / "l90.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
     (tmp_path / "l30.jsonl").write_text("\n".join(json.dumps(r) for r in rows if r["ts"] >= "2026-10-20"))
     (tmp_path / "j.har").write_text(json.dumps(gen_data.journeys()))
-    cfg = SimpleNamespace(har=tmp_path / "j.har", logs_30d=tmp_path / "l30.jsonl",
+    cfg = SimpleNamespace(profile=DEFAULT_PROFILE, roles={}, har=tmp_path / "j.har",
+                          logs_30d=tmp_path / "l30.jsonl",
                           logs_90d=tmp_path / "l90.jsonl")
     with TestClient(app) as http:
         client = Client(http)

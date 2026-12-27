@@ -7,6 +7,7 @@ access logs. Paths are templated (``/bookings/BK-1001`` -> ``/bookings/{booking_
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,30 +40,74 @@ def singular(word: str) -> str:
     return word
 
 
-def name_params(segments: list[str], is_param) -> str:
+@dataclass(frozen=True)
+class PathValues:
+    """Path segments that are data although they do not look like an id (a user name, a book title), learned
+    from recorded traffic by ``learn_path_values``."""
+
+    names: dict[tuple[str, ...], str] = field(default_factory=dict)  # templated segments before it -> name
+    values: frozenset[str] = frozenset()
+
+    def name_for(self, before: list[str], segment: str) -> str | None:
+        return self.names.get(tuple(before)) if segment in self.values else None
+
+
+NO_VALUES = PathValues()
+
+
+def learn_path_values(paths: Iterable[str], named: dict[str, str]) -> PathValues:
+    """Find the places in ``paths`` that hold data. ``named``: string value -> the JSON field it was seen
+    under in a recorded body.
+
+    A segment counts as data when recorded traffic also carries it as the value of a field, and one place
+    (same segments before it) held at least two such values: ``/users/v1/ann`` and ``/users/v1/bob`` with
+    ``{"username": "ann"}`` give ``/users/v1/{username}``, while ``/users/v1/login`` stays as it is."""
+    split = [p.split("?")[0].split("/") for p in sorted(set(paths))]
+    names: dict[tuple[str, ...], str] = {}
+    values: set[str] = set()
+    for i in range(1, max(map(len, split), default=0)):
+        places: dict[tuple[str, ...], set[str]] = {}
+        for segs in split:
+            if len(segs) > i and segs[i] in named and not looks_like_id(segs[i]):
+                before = tuple(name_params(segs[:i], looks_like_id, PathValues(names, frozenset(values)))
+                               .split("/"))
+                places.setdefault(before, set()).add(segs[i])
+        for before, seen in places.items():
+            if len(seen) >= 2:
+                fields = sorted(named[v] for v in seen)
+                names[before] = max(fields, key=fields.count)
+                values |= seen
+    return PathValues(names, frozenset(values))
+
+
+def name_params(segments: list[str], is_param, learned: PathValues = NO_VALUES) -> str:
     """Join path segments, naming each parameter after the segment before it: ``/bookings/{x}`` ->
     ``/bookings/{booking_id}``. A parameter that follows another one is named after the last plain
-    segment with a number (``/files/{a}/{b}`` -> ``{file_id}``, ``{file_id_2}``), so no two share a name."""
+    segment with a number (``/files/{a}/{b}`` -> ``{file_id}``, ``{file_id_2}``), so no two share a name.
+    A ``learned`` one is named after the field its values were seen in."""
     out: list[str] = []
     used: set[str] = set()
     base = "id"
     for seg in segments:
-        if not (seg and out and is_param(seg)):
+        data = learned.name_for(out, seg) if seg and out else None
+        if not (data or (seg and out and is_param(seg))):
             out.append(seg)
             if seg:
                 base = singular(seg) or "id"
             continue
-        name, n = f"{base}_id", 2
+        first = data or f"{base}_id"
+        name, n = first, 2
         while name in used:
-            name, n = f"{base}_id_{n}", n + 1
+            name, n = f"{first}_{n}", n + 1
         used.add(name)
         out.append("{" + name + "}")
     return "/".join(out)
 
 
-def templatize(path: str) -> str:
-    """Replace id-like segments with ``{<previous segment singular>_id}``."""
-    return name_params(path.split("?")[0].split("/"), looks_like_id)
+def templatize(path: str, learned: PathValues = NO_VALUES) -> str:
+    """Replace id-like segments with ``{<previous segment singular>_id}``, and ``learned`` data values with
+    the name of their field."""
+    return name_params(path.split("?")[0].split("/"), looks_like_id, learned)
 
 
 def normalize_js_template(path: str) -> str:
@@ -186,6 +231,7 @@ class ApiMap:
     def __init__(self) -> None:
         self.endpoints: dict[str, Endpoint] = {}
         self.journeys: list[dict[str, Any]] = []
+        self.path_values = NO_VALUES  # data values in paths, learned from the recorded journeys
 
     def endpoint(self, method: str, path: str) -> Endpoint:
         key = f"{method.upper()} {path}"

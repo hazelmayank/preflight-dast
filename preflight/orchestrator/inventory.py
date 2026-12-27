@@ -100,8 +100,8 @@ class InventoryKeeper:
 
     def classify(self, amap: ApiMap) -> list[Label]:
         self.notes = []
-        self.labels = classify(amap, read_logs(self.cfg.logs_30d), read_logs(self.cfg.logs_90d),
-                               self.inputs())
+        self.labels = classify(amap, read_logs(self.cfg.logs_30d, amap.path_values),
+                               read_logs(self.cfg.logs_90d, amap.path_values), self.inputs())
         return self.labels
 
     def found(self) -> dict[str, set[str]]:

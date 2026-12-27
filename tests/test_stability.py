@@ -12,6 +12,7 @@ from preflight.execution.flow import Flow
 from preflight.execution.oracle import Account, CheckContext, CheckResult
 from preflight.execution.verifier import verify
 from preflight.recon.har_parser import Step
+from preflight.recon.profile import DEFAULT_PROFILE
 from preflight.safety.killswitch import KillSwitchEngaged
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -123,7 +124,8 @@ def test_an_error_in_the_role_crawl_or_introspection_is_noted_not_fatal(monkeypa
     def broken(*a, **k):
         raise TypeError("unexpected response shape")
 
-    keeper = KnowledgeKeeper(SimpleNamespace(out_dir=tmp_path, accounts=[]), client=None)
+    keeper = KnowledgeKeeper(SimpleNamespace(out_dir=tmp_path, accounts=[], profile=DEFAULT_PROFILE),
+                             client=None)
     recon = SimpleNamespace(amap=SimpleNamespace(endpoints={}))
     monkeypatch.setattr(knowledge, "crawl", broken)
     monkeypatch.setattr(knowledge, "introspect", lambda *a: "introspection report")
@@ -1196,7 +1198,7 @@ def test_the_run_reports_how_many_har_entries_were_left_out(tmp_path):
     (tmp_path / "l90.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     (tmp_path / "l30.jsonl").write_text("\n".join(json.dumps(r) for r in rows if r["ts"] >= "2026-10-20"),
                                         encoding="utf-8")
-    cfg = SimpleNamespace(har=_har(tmp_path, "junk", _login_entry()),
+    cfg = SimpleNamespace(profile=DEFAULT_PROFILE, roles={}, har=_har(tmp_path, "junk", _login_entry()),
                           logs_30d=tmp_path / "l30.jsonl", logs_90d=tmp_path / "l90.jsonl")
     recon = build_map(cfg, _Client("<html></html>"))
     assert len(recon.steps) == 1 and len(recon.skipped) == 1

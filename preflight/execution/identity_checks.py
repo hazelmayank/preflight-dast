@@ -25,7 +25,7 @@ from .oracle import CheckContext, CheckResult
 
 MAILBOX = "/_mail/messages"  # the target's synthetic mail sink (read-only in scope.yaml)
 RESET_MAIL, CONFIRM_MAIL = "password_reset", "email_confirm"  # how the sink files the two kinds of mail
-LOGIN, ME, LOGOUT, STEP_UP = r"/auth/login$", r"/me$", r"/auth/logout$", r"/auth/step-up$"
+ME, LOGOUT, STEP_UP = r"/me$", r"/auth/logout$", r"/auth/step-up$"
 RESET_REQUEST, RESET_CONFIRM = r"/password-reset/request$", r"/password-reset/confirm$"
 EMAIL, EMAIL_CONFIRM, PASSWORD = r"/profile/email$", r"/profile/email/confirm$", r"/me/password$"
 LOCKOUT_AFTER = 5  # failed logins after which the team's policy expects a lockout
@@ -78,11 +78,10 @@ class Ident:
 
 # -- requests every identity check is made of --------------------------------------------------------
 def sign_in(ctx: CheckContext, email: str, password: str, actor: str, text: str) -> tuple[Exchange, str]:
-    ex = ctx.client.call("POST", route(ctx, "POST", LOGIN), json={"email": email, "password": password},
-                         label=text, actor=actor)
-    data = ex.json()
-    token = data.get("token") if ex.ok and isinstance(data, dict) else None
-    return ex, token if isinstance(token, str) else ""
+    login = route(ctx, "POST", re.escape(ctx.profile.login_path) + "$")
+    ex = ctx.client.call("POST", login, json=ctx.profile.credentials(email, password), label=text,
+                         actor=actor)
+    return ex, ctx.profile.token(ex.json()) if ex.ok else ""
 
 
 def must_sign_in(ctx: CheckContext, who: Ident, text: str = "sign in as the persona") -> str:
@@ -335,7 +334,8 @@ def inv26_login_hardening(ctx: CheckContext, plan: CheckPlan, with_control: bool
     violated: list[str] = []
     proof: list[Exchange] = []
     # enumeration: the same wrong password for an address no account has and for the persona's address
-    nobody = f"no-such-user-{secrets.token_hex(4)}@{general.email.rpartition('@')[2]}"
+    _, at, domain = general.email.rpartition("@")
+    nobody = f"no-such-user-{secrets.token_hex(4)}" + (at + domain if at else "")
     unknown, _ = sign_in(ctx, nobody, wrong, general.name, label("enumeration", "an address with no account"))
     known, _ = sign_in(ctx, general.email, wrong, general.name, label("enumeration", "a real address, wrong "
                                                                                      "password"))

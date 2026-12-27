@@ -19,7 +19,7 @@ from typing import Any
 from preflight.discovery.invariant_schema import CheckPlan
 
 from .client import Exchange, Inconclusive
-from .identity_checks import LOGIN, label, route, sign_in
+from .identity_checks import label, route, sign_in
 from .oracle import Account, CheckContext, CheckResult, fill, first_param
 
 
@@ -262,7 +262,7 @@ RATE_HEADERS = ("ratelimit", "ratelimit-limit", "ratelimit-remaining", "ratelimi
 
 
 def inv31_rate_limit(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
-    if not re.search(LOGIN, plan.endpoint):
+    if not ctx.profile.is_login(plan.endpoint):
         raise Inconclusive("the rate-limit check sends logins: it runs on the login endpoint only")
     who = ctx.personas.need_attacker()
     sent: list[Exchange] = []

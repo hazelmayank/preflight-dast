@@ -44,7 +44,7 @@ applicability:
   INV-01:
     - {steps: [booking_lifecycle.refund]}
   INV-02:
-    - {methods: [GET], path_param: true, response_fields_any: [tenant_id]}
+    - {methods: [GET], path_param: true, names_owner: true}
     # a booking's sub-resources belong to the booking's tenant, even before any response was seen
     - {methods: [GET], path_param: true, path: '^/api/v\d+/bookings/\{[a-z_]+\}/[a-z_]+$'}
   INV-03:
@@ -102,7 +102,7 @@ applicability:
   INV-17:
     - {methods: [GET], newer_version: true}
   INV-26:
-    - {methods: [POST], path: '/auth/login$'}
+    - {methods: [POST], path: '/login$'}
   INV-27:
     - {steps: [email_change.step_up]}
   INV-28:
@@ -112,7 +112,7 @@ applicability:
   INV-30:
     - {steps: [email_change.change]}
   INV-31:
-    - {methods: [POST], path: '/auth/login$'}
+    - {methods: [POST], path: '/login$'}
   # proposed only for endpoints a later deploy added (preflight/discovery/rules.py NEW_ENDPOINTS_ONLY)
   INV-32:
     - {methods: [GET]}
