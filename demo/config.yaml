@@ -6,7 +6,7 @@ inputs:
   logs_30d: target/data/access_30d.jsonl
   logs_90d: target/data/access_90d.jsonl
   routes: target/data/routes.json                    # router dump published with the deploy (optional)
-  service_inventory: target/service_inventory.yaml   # synthetic DNS / certificate / services (optional)
+  service_inventory: target/data/service_inventory.yaml   # synthetic DNS / certificates (optional); a working copy
   # API inventory inputs (optional; synthetic fixtures, never real telemetry)
   log_export: target/data/access_logs.export.json    # window, sampling and paths the log export covers
   documented_spec: target/fixtures/documented_openapi.yaml   # an OpenAPI document given as input

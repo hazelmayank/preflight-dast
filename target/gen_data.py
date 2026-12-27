@@ -392,6 +392,9 @@ def main() -> None:
     (OUT / "journeys.har").write_text(json.dumps(journeys(), indent=1), encoding="utf-8")
     (OUT / "routes.json").write_text(json.dumps(router_dump(), indent=1), encoding="utf-8")
     (OUT / "access_logs.export.json").write_text(json.dumps(log_export(90), indent=1), encoding="utf-8")
+    # a working copy: the demo adds a host to it, the way a DNS change would show up
+    inventory = Path(__file__).with_name("service_inventory.yaml").read_bytes()
+    (OUT / "service_inventory.yaml").write_bytes(inventory)
     write_test_accounts()
     print(f"wrote {len(recent)} (30d) and {len(full)} (90d) log lines, journeys.har, routes.json and "
           f"test_accounts.yaml to {OUT}")
