@@ -3,302 +3,306 @@
 **VoyageHack 4.0 · Fraud Prevention & Security: Agentic Real-Time DAST**
 
 [![ci](https://github.com/hazelmayank/preflight-dast/actions/workflows/ci.yml/badge.svg)](https://github.com/hazelmayank/preflight-dast/actions/workflows/ci.yml)
-· Repo: <https://github.com/hazelmayank/preflight-dast>
 
-Preflight is a release-safety verification harness for a B2B travel platform. When a deploy lands it
-detects the change, maps the API with no spec, and **proposes which business rules apply to which
-endpoints**: the team's own rules always, and a language model if you switch one on. A human confirms
-them. Each rule becomes a deterministic property check: run the normal flow, make one controlled
-variation, assert the safe behaviour. A finding is declared only by code, after the violation
-**reproduces twice against a passing control**. It is then priced in business terms, routed to an
-owner, and **auto-retested after the fix**. Everything runs only against local test apps with synthetic
-data, through one safety gateway (scope allowlist, rate limit, human approval queue, kill switch,
-hash-chained audit log).
+**Preflight is a security agent for travel platforms. It notices every deploy, learns the API without any
+documentation, and proves which business rules the new version breaks.** Then it files a ticket for the right team
+and tests the fix by itself.
 
-> **Status (27 December 2026): complete, runs end to end, offline.** 35 catalogued rules (`INV-01` to `INV-35`)
-> in the 8 classes of the problem statement, and a control room that shows the brief's reference architecture live.
-> Account takeover is proven step by step. On our own app it finds 27 of 28 planted issues with no false
-> positives. On VAmPI, a public app we did not write, the first full run found 3 of 9.
->
-> Start here: [problem statement, line by line](docs/PS_COVERAGE.md) · [benchmarks](docs/BENCHMARKS.md) ·
-> [runs on third-party software](docs/EXTERNAL_RUNS.md) · [safety](docs/SAFETY.md)
+> **AI suggests. Code decides. Humans approve anything risky.**
 
-## Quickstart
+![The control room while the agent retests v1.1.0: a person is asked to approve, and the three answers on top say that v1.1.0 cannot ship yet](docs/images/live-map.png)
+
+*The control room during a real demo run. The boxes with a blue border are working at that moment. On top, a person
+is asked for permission before any payment or refund is sent.*
+
+## The problem
+
+On a travel platform the worst flaws do not look like attacks. Every request is valid, only a business rule is broken:
+
+- a refund pays back more than the customer paid;
+- one agency reads another agency's bookings;
+- a copied session is enough to take over an account.
+
+A normal scanner looks for known bad patterns, so it misses these. A manual test finds them, but not after every deploy.
+
+## Results
+
+Measured on 27 December 2026, commit `f270162`: three demo runs from a fresh clone, all passed. Times are the median.
+
+| | Our own test app |
+|---|---|
+| Planted issues found | **27 of 28** |
+| False positives on the fixed version | **0** |
+| Requests outside the allowed scope | **0** |
+| From a deploy to the first proof | **4.9 s** |
+| Whole demo, four deploys | **100.6 s** |
+| Tickets closed by the automatic retest | **37 of 39** (the other two are bugs that `v1.3.0` brings in) |
+
+We planted those issues ourselves, so this is a regression score, not a blind test. On
+[VAmPI](https://github.com/erev0s/VAmPI), a public app we did not write, the whole loop ran and the first run found
+**3 of its 9** listed flaws. We publish the misses too: [docs/EXTERNAL_RUNS.md](docs/EXTERNAL_RUNS.md).
+
+## Try it
+
+You need Python 3.11 or newer. No API key and no internet connection are needed after the install.
 
 ```bash
-cp .env.example .env   # optional overrides
-make install        # python deps (3.11+)
-make test           # 1,400+ tests incl. egress / seed-isolation / no-auto-approve / ceiling guards
-make demo           # the full loop, offline, about 100 s; prints a scoreboard
-make demo-live      # same, keeps the control room up at http://127.0.0.1:8001 (Ctrl-C to stop)
-make demo-live MANUAL=1   # no scripted operator: you confirm and approve in the UI
-make bench          # recall/precision/F1 against bench/ground_truth.yaml (synthetic)
-make bench-perf     # run the demo 3 times; median/min/max of every metric (out-perf/perf.json)
-make bench-perf COMPARE=bench/baseline.json   # before/after table against the committed baseline
-make up             # start target + control room via Docker Compose
-make reset          # reset only synthetic demo data and runtime outputs
+git clone https://github.com/hazelmayank/preflight-dast.git
+cd preflight-dast
+pip install -r requirements.txt
+python -m demo.run_demo --keep-alive
 ```
 
-Every run writes `out/metrics.json`: wall time, time per orchestrator state, deploy → detected /
-first proof / checks done for each deploy, requests sent and held, and peak memory.
+Open <http://127.0.0.1:8001> while it runs. After about 100 seconds the terminal prints a scoreboard and
+`DEMO PASSED`; the control room stays open until you press Ctrl-C. On Windows, run it inside WSL's own file system:
+from `/mnt/c` it is much slower.
 
-**What `make demo` does (about 100 s; it fails if it takes over 300 s):** starts the
-synthetic target and the control room, then ships four deploys and reacts to each one.
+| To do this | Run |
+|---|---|
+| Approve every risky step yourself, in the browser | `python -m demo.run_demo --keep-alive --manual` |
+| Run with no AI at all, only the team's rules | `python -m demo.run_demo --llm none` |
+| Run with a live model | set `GROQ_API_KEY` or `ANTHROPIC_API_KEY`, then `--llm groq` or `--llm anthropic` |
+| Run all tests (1,400+) | `python -m pytest` |
+| Score the last run | `python -m bench.score` |
+| Use Docker | `docker compose up --build` |
 
-1. `v1.0.0` (vulnerable): detects it, maps 39 endpoints with no spec (two *zombie*, the v0 booking read and
-   the retired supplier callback; two *shadow*, the debug route and the supplier webhook), replays the
-   recorded LLM proposals, adds the checks that the `knowledge.yaml` rules propose, waits for a human to
-   confirm them, runs them and files tickets.
-2. `v1.1.0` (every planted bug fixed): re-runs each stored reproduction, closes the tickets, then sweeps
-   every check on the fixed build (0 false positives).
-3. `v1.2.0`, announced by a signed CI/CD webhook with release notes (a forged one is refused): two new
-   endpoints, each with a planted bug. A new host also appears in the DNS inventory: it is listed, never tested.
-4. `v1.3.0`: fixes those two, but a refactor brings the refund bug back (its ticket reopens) and adds a
-   refund race.
+With `make`, the same things are `make demo-live`, `make demo-live MANUAL=1`, `make test`, `make bench` and `make up`.
 
-After the first round of checks it crawls the reads as each role and introspects the routes (read-only,
-about 100 requests), and it keeps the application knowledge graph up to date for every deploy. Output:
-`out/tickets/*.md`, `out/audit.jsonl`, `out/openapi.json` (generated from traffic, no spec),
-`out/knowledge_graph.json`, `out/inventory.md` (zombie, shadow and unproven endpoints, see
-`docs/INVENTORY.md`) and `docs/BENCHMARKS.md`.
-
-The scripted stand-in for the human is called `demo-operator` and is announced on screen. It lives in
-`demo/`, outside the agent package.
-
-## Architecture
-
-The proposal step (dashed) only **proposes**. Deterministic steps (solid) decide. Every request leaves
-through the gateway.
+## How it works
 
 ```mermaid
-flowchart LR
-    T["Change watcher<br/>version + JS bundle hash"] --> O["Orchestrator<br/>state machine"]
-    O --> R["Recon<br/>bundle · HAR · logs, no spec"]
-    R --> I["Inventory<br/>active / zombie / shadow + OpenAPI"]
-    R --> KG["Knowledge graph<br/>roles · tenants · params · workflows<br/>kept across deploys"]
-    R --> P["Proposer<br/>team rules, optional LLM:<br/>which rule, which endpoint"]
-    P --> V1{{"schema validation<br/>+ catalogue check"}}
-    V1 --> H{{"Human confirms<br/>(low confidence queued)"}}
-    H --> PL["Planner<br/>code: one plan per confirmed invariant"]
-    PL --> G
-    subgraph G["Safety gateway: single egress"]
-        direction TB
-        g1["scope allowlist + policy SHA-256"] --> g2["rate limit + health backoff"]
-        g2 --> g3["approval queue + kill switch"]
-        g3 --> g4["hash-chained audit.jsonl"]
+flowchart TB
+    subgraph A["1 · Notice the deploy and learn the app"]
+        direction LR
+        T["Change watcher<br/>webhook, version, JS bundle, logs"] --> R["Recon<br/>front end, HAR, logs, no spec"]
+        R --> I["Inventory<br/>active, zombie, shadow"]
+        R --> KG["Knowledge graph<br/>roles, tenants, workflows"]
     end
-    G --> X["Property checks<br/>normal flow + one variation"]
-    X --> VF["Verifier<br/>2x reproduction + control"]
-    VF --> TR["Triage<br/>dedupe · severity · owner"]
-    TR --> RP["Ticket<br/>evidence · impact · fix · curl"]
-    RP --> RT["Retest after fix<br/>auto-close"]
-    RT -.-> O
+    subgraph B["2 · Decide what to test"]
+        direction LR
+        P["Proposer<br/>team rules, optional AI"] --> V["Validation<br/>35 known rules only"]
+        V --> H["Human<br/>confirms the rules"]
+        H --> PL["Planner<br/>code, one plan per rule"]
+    end
+    subgraph C["3 · Test through one safety gateway"]
+        direction LR
+        g1["Scope<br/>allowed targets only"] --> g2["Rate limit<br/>slows down, backs off"]
+        g2 --> g3["Approval<br/>and kill switch"]
+        g3 --> g4["Audit log<br/>hash-chained"]
+    end
+    subgraph D["4 · Prove, report, retest"]
+        direction LR
+        VF["Verifier<br/>normal flow + 2 violations"] --> TR["Triage<br/>cause, severity, owner"]
+        TR --> RP["Ticket<br/>evidence, impact, fix"]
+        RP --> RT["Retest<br/>on the next deploy"]
+    end
+    A --> B --> C --> D
 
-    classDef llm fill:#fff4d6,stroke:#c98a00,stroke-dasharray: 5 3;
-    classDef det fill:#e6f0ff,stroke:#2d5fa8;
-    classDef gate fill:#e7f7ea,stroke:#1f7a3a,stroke-width:2px;
-    class P llm;
-    class T,O,R,I,KG,V1,H,PL,X,VF,TR,RP,RT det;
-    class G gate;
+    classDef ai fill:#fff4d6,stroke:#c98a00,color:#1f2328;
+    classDef person fill:#ffe8e0,stroke:#c4532d,color:#1f2328;
+    classDef code fill:#e6f0ff,stroke:#2d5fa8,color:#1f2328;
+    classDef gate fill:#e7f7ea,stroke:#1f7a3a,color:#1f2328;
+    class P ai;
+    class H person;
+    class T,R,I,KG,V,PL,VF,TR,RP,RT code;
+    class g1,g2,g3,g4 gate;
 ```
 
-### The worked example: one deploy, one finding, one fix
+1. **Notice and learn.** A signed CI/CD webhook, a new version, a changed front-end bundle or a new route in the logs
+   wakes the agent. It maps the API from the front end, recorded traffic and logs.
+2. **Decide what to test.** The team's rules, and a language model if you switch one on, suggest which business rule
+   fits which endpoint. Only our 35 known rules on known endpoints pass. A person confirms them.
+3. **Test safely.** Every request goes through one gateway: allowed targets, rate limit, approval, kill switch, audit log.
+4. **Prove, report, retest.** Code alone decides what is a finding. The next deploy runs the same proof again.
+
+### One rule, from deploy to fix
+
+The rule: a refund is never more than the amount paid.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant CI as CI/CD (demo)
-    participant O as Orchestrator
-    participant L as Proposer (rules + recorded replay)
+    participant A as Agent
     participant H as Human
     participant G as Safety gateway
-    participant T as Target app
-    CI->>T: deploy v1.0.0
-    O->>G: GET /_version, bundle
-    G->>T: (in scope, audited)
-    O->>O: map endpoints, label zombie/shadow
-    O->>L: which invariants apply where?
-    L-->>O: INV-01 refund <= amount paid on POST /bookings/{id}/refunds
-    O->>O: validate against catalogue and API map
-    H->>O: confirm invariants
-    O->>G: normal flow: book, pay, cancel, refund = amount paid
-    G-->>H: pay / cancel / refund held for approval
-    H->>G: approve (named human, single use)
-    G->>T: sends, then control passes (HTTP 200)
-    O->>G: variation: refund = 2x amount paid
-    G->>T: accepted (HTTP 200) = violation 1
-    O->>G: repeat on a fresh booking
-    G->>T: accepted again = violation 2
-    O->>O: 2x + passing control = finding, triage, ticket
-    CI->>T: deploy v1.1.0 (fix)
-    O->>G: detect change, re-run stored reproduction
-    G->>T: variation now rejected, normal flow still passes
-    O->>O: ticket Resolved
+    participant T as Travel app
+    Note over T: v1.0.0 is deployed
+    A->>H: May I test: refund <= amount paid?
+    H->>A: yes
+    A->>G: normal flow: book, pay, cancel, refund
+    G->>H: risky, needs approval
+    H->>G: approved by name
+    G->>T: works as it should
+    A->>G: one change: refund twice the amount
+    G->>T: accepted = violation 1
+    A->>G: again, on a fresh booking
+    G->>T: accepted = violation 2
+    A->>H: ticket: evidence, impact, owner, fix
+    Note over T: v1.1.0: the fix
+    A->>G: run the stored proof again
+    G->>T: refused, normal refund works
+    A->>H: ticket Resolved
 ```
+
+### What counts as a finding
+
+| What happened | Result |
+|---|---|
+| The normal request did not work | inconclusive, not reported |
+| The normal request worked, the changed one was refused | clean |
+| The changed request broke the rule once, but not a second time on fresh data | inconclusive, not reported |
+| The app answered with a server error or a rate limit | inconclusive, never read as clean |
+| The normal request worked and the rule was broken **twice** | **finding**, one ticket per root cause |
+
+A high or critical finding also waits for a named person before it becomes a ticket.
+
+## The control room
+
+### Account takeover, step by step
+
+![Five steps of an account takeover that worked on v1.0.0. On v1.1.0 the chain stops at step 2](docs/images/account-takeover.png)
+
+With a copied session of a test user, the agent changes the e-mail, resets the password and signs in as that user. Each
+step has its own request as proof. After the fix the same chain is blocked at step 2. How a session gets stolen is not
+tested: the agent hands over a session of its own test user, and the screen says so.
+
+### A ticket with its evidence
+
+![A refund ticket with owner, impact, suggested fix, the normal request and two violations](docs/images/ticket.png)
+
+The ticket names the owner, the impact in money, the fix, the normal request that worked and the two that broke the rule.
+A `repro.sh` file rebuilds the case. Files for Jira, Slack and Teams are written to `out/exports/`; nothing is sent.
+
+### Retest after every deploy
+
+![Tickets marked Resolved after the fix, and one marked Reopened](docs/images/retest.png)
+
+Fixed bugs close by themselves. The first one came back in `v1.3.0`, so its ticket was reopened.
+
+### Coverage of the eight attack classes
+
+![Table of the eight classes with checks run, issues found and what is not tested](docs/images/coverage.png)
+
+The classes come from the problem statement. The last column says what we do **not** test.
+
+### Forgotten APIs
+
+![Two zombie endpoints with owner, last traffic and a recommendation](docs/images/inventory-zombie.png)
+
+The inventory labels each endpoint active, new, shadow or zombie, with its owner, its last real traffic and what to do.
+
+### Safety
+
+![Safety status: valid audit chain, kill switch clear, rate, refused requests and flagged hosts](docs/images/safety.png)
+
+## What the demo shows
+
+The demo starts a synthetic travel app and ships four versions of it. A scripted person called `demo-operator` gives the
+approvals, and the screen says that it is a script. It lives in `demo/`, outside the agent.
+
+| Version | What is in it | What the agent does |
+|---|---|---|
+| `v1.0.0` | many planted bugs | maps 39 endpoints with no spec, proves the bugs, files tickets |
+| `v1.1.0` | every planted bug fixed | retests and closes the tickets, then checks everything again: no false positive |
+| `v1.2.0` | two new endpoints, each with a bug; a new host | catches both; lists the new host for a person and does not test it |
+| `v1.3.0` | a refactor brings the refund bug back and adds a race | reopens the old ticket and files a new one |
+
+It also sends one forged webhook and one request outside the scope, to show that both are refused. The results are in
+`out/`: tickets, the audit log, `inventory.md` and an `openapi.json` made from traffic.
 
 ### Orchestrator states
 
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE
-    IDLE --> DETECTING: new version, bundle API calls, CI webhook or new route in traffic
-    DETECTING --> MAPPING: deploy event stored (out/events.json)
-    MAPPING --> PROPOSING: API map + diff against the last accepted inventory
-    PROPOSING --> AWAITING_CONFIRM: only new or changed proposals need a person
+    IDLE --> DETECTING: new version, bundle, webhook or route
+    DETECTING --> MAPPING: deploy event stored
+    MAPPING --> PROPOSING: API map and what changed
+    PROPOSING --> AWAITING_CONFIRM: something new to decide
     PROPOSING --> PLANNING: nothing new to decide
-    AWAITING_CONFIRM --> PLANNING: human confirmed
-    AWAITING_CONFIRM --> STOPPED: first deploy not confirmed in time
-    PLANNING --> CHECKING: changed endpoints first (money, PII, privilege, hints, 5xx)
-    CHECKING --> REPORTING: proven finding
+    AWAITING_CONFIRM --> PLANNING: a person confirmed
+    AWAITING_CONFIRM --> STOPPED: no answer in time
+    PLANNING --> CHECKING: changed endpoints first
+    CHECKING --> REPORTING: finding
     REPORTING --> CHECKING
-    CHECKING --> RETESTING: retest open tickets, then regression sweep
-    RETESTING --> MONITORING: tickets Resolved / Reopened
+    CHECKING --> RETESTING: open tickets, then a full sweep
+    RETESTING --> MONITORING: Resolved or Reopened
     MONITORING --> DETECTING: next change
-    MONITORING --> STOPPED: Ctrl-C, SIGTERM or stop()
-    DETECTING --> PAUSED_SAFETY: kill switch
-    CHECKING --> PAUSED_SAFETY
-    RETESTING --> PAUSED_SAFETY
-    PAUSED_SAFETY --> DETECTING: a named person releases it; the cut-off deploy is redone
-    PAUSED_SAFETY --> STOPPED: integrity stop (tamper, policy refused)
-    STOPPED --> [*]: restart with the same out/ resumes
+    MONITORING --> STOPPED: stopped by a person
+    CHECKING --> PAUSED_SAFETY: kill switch
+    PAUSED_SAFETY --> DETECTING: a named person releases it
+    PAUSED_SAFETY --> STOPPED: policy file changed or audit damaged
+    STOPPED --> [*]
 ```
 
-### What counts as a finding
+If the agent is stopped in the middle, a restart with the same `out/` folder goes on from there.
 
-```mermaid
-flowchart TD
-    A["Trial 1: normal flow + one variation"] --> B{"Normal flow<br/>behaved correctly?<br/>(negative control)"}
-    B -- no --> I1["inconclusive: not reported"]
-    B -- yes --> C{"Variation violated<br/>the invariant?"}
-    C -- no --> K["rejected: invariant held"]
-    C -- yes --> D["Trial 2: fresh state, same variation"]
-    D --> E{"Violated again,<br/>the same way?"}
-    E -- no --> I2["inconclusive: not reported"]
-    E -- yes --> F["confirmed: one ticket per root cause"]
-    F --> G{"High or critical?"}
-    G -- yes --> H["Needs Review: a named human<br/>confirms or rejects (audited)"]
-    G -- no --> T["Ticketed: owner, exports"]
-    H -- confirmed --> T
-```
+## The 35 rules
 
-A request the policy refuses (approval denied or not decided, out of scope, kill switch) makes the check
-`blocked_by_policy`: like `inconclusive`, it opens no ticket and never counts as clean. Each ticket has a
-root-cause key (kind, owning team, cause), severity with its reasons and a CVSS-style vector, confidence,
-scope (tenants, roles, resources), expected vs actual, a `repro.sh` that rebuilds the prior state with
-placeholder credentials, and a history of every status change with the deploy version. Exports for Jira,
-Slack and Teams are written to `out/exports/` once a ticket is Ticketed; nothing is sent.
-
-## The property checks
-
-35 invariants, INV-01 to INV-35, all in [specs/invariants.md](specs/invariants.md) (team-authored). They
-cover money and booking rules (refund never above the amount paid, no double refund, server-set price),
-access control (tenant isolation, role boundary, ownership), identity (password reset, e-mail change, session
-revocation and the full account-takeover chain, INV-30), injection, server-side requests, data exposure and
-old API versions. Each check is a normal flow plus **one** controlled variation that asserts the safe
-behaviour holds on our own app. It is a property check, not a payload library.
-
-## Sample ticket (generated by `make demo`)
-
-```
-INV-01: POST /api/v1/bookings/{booking_id}/refunds violates 'refund_bound'
-Status: Resolved · Severity: critical · Owner: payments-team (payments@waypoint.test)
-Impact: INR 4,428 per attempt; about INR 44,280/day at an assumed 10 attempts/day
-        (assumption, not TBO data)
-Evidence (reproduced 2x, control passed):
-  normal flow  admin@acme.test  POST .../BK-3001/refunds {"amount": 4428.0}  -> 200
-  violation    admin@acme.test  POST .../BK-3002/refunds {"amount": 8856.0}  -> 200  (2x the amount paid)
-  violation    admin@acme.test  POST .../BK-3003/refunds {"amount": 8856.0}  -> 200  (fresh booking)
-Reproduce:  curl -s -X POST 'http://127.0.0.1:8000/api/v1/bookings/BK-3002/refunds' \
-              -H 'Authorization: Bearer $TOKEN' -H 'Content-Type: application/json' \
-              -d '{"amount": 8856.0, "reason": "customer request"}'
-Suggested fix: Validate refund.amount <= booking.amount_paid on the server; reject with 400.
-History: opened (v1.0.0, reproduced 2x) -> resolved (v1.1.0: invariant holds, normal flow still passes)
-```
-
-## Safety (built first; 20% of the score)
-
-| Rule | Where | Enforced by |
+| Class | Rules | Examples |
 |---|---|---|
-| Single egress | `preflight/safety/gateway.py` is the only network I/O | `tests/test_egress_guard.py` (AST) fails the build on any other `requests`/`httpx`/`urllib`/`aiohttp`/`socket` import |
-| Hard ceiling | `ceiling.py`: loopback or the Compose `target` service, port 8000 | `scope.yaml` may only narrow it; a wider config stops the gateway at start-up (`tests/test_ceiling.py`) |
-| Scope allowlist | `scope.yaml`, localhost only | one canonical URL is checked, approved and sent; refusals audited; SHA-256 of policy files trips the kill switch on tamper |
-| LLM channel | separate allowlist, **empty by default** | the demo never needs it; a live model needs its own scope file (`demo/live.scope.yaml`), and only `POST https://api.anthropic.com/v1/messages` and `POST https://api.groq.com/openai/v1/chat/completions` can ever be reached |
-| Rate limit + backoff | `limits.yaml` | token bucket; exponential backoff on p90 latency or 5xx rate |
-| Human approval | `reserved_actions.yaml` | pay / cancel / refund / role change / supplier callback held; approval is bound to the exact request and caller, single use, expiring, and names the person in the audit log |
-| No auto-approve | `approval.py`, `rulebook.py` | `tests/test_no_auto_approve.py` fails the build if agent code approves or confirms |
-| Kill switch | in-memory flag + `out/KILL` | checked before every send and during every wait |
-| Audit | `out/audit.jsonl` | hash chain; secrets redacted; prompt version and model logged per LLM action |
-| Synthetic only, blind-ready | `seeds/` is defender-owned | `tests/test_seed_isolation.py` fails the build if `preflight/` reads `seeds/` or `target/` |
+| Access control | 5 | another agency's booking, admin pages, a role change by a normal user |
+| Business logic | 11 | refund limits, double refund, client-set price, coupon reuse, refund race |
+| Authentication and sessions | 9 | account takeover, password reset, e-mail change, logout, login guessing |
+| Injection | 2 | SQL, template |
+| API hygiene | 3 | internals in errors, open redirect, login rate limit |
+| Data exposure | 1 | fields a role should not see |
+| Server-side risks | 3 | server-side requests, file access, unsigned webhooks |
+| Zombie and shadow APIs | 1 | an old version that skips today's checks |
+
+Each rule is one normal request plus **one** controlled change. They are property checks, not a list of attack payloads.
+All of them: [specs/invariants.md](specs/invariants.md).
+
+## Safety
+
+| Rule | How it is enforced |
+|---|---|
+| One way out | `preflight/safety/gateway.py` is the only code that opens a connection; `tests/test_egress_guard.py` fails the build otherwise |
+| Local targets only | a hard limit in code (`ceiling.py`); `scope.yaml` can only make it narrower |
+| No overload | token bucket, and it slows down when the app gets slow or returns errors |
+| A person approves risky actions | pay, cancel, refund, payout and role change are held; an approval is tied to the request, expires and names the person |
+| The agent cannot approve itself | `tests/test_no_auto_approve.py` fails the build if agent code approves anything |
+| Kill switch | checked before every request and during every wait |
+| Audit log | each entry holds the hash of the one before it, so an edit is detected; secrets are masked |
+| A model has no power | it only names a rule from our list; it sees endpoint and field names, never values; by default it cannot be reached at all |
+| No access to the answers | `tests/test_seed_isolation.py` fails the build if the agent reads the list of planted bugs |
 
 Details: [docs/SAFETY.md](docs/SAFETY.md).
 
-## Benchmarks (seeded synthetic target)
+## Limits, stated openly
 
-Measured on commit `f270162`, 2026-12-27: three demo runs from a fresh clone, all passed. Times are the median of the
-three (`bench/results/perf_f270162.json`), the rest is the same in every run:
+- **Not a blind test.** The test app and its bugs were written by the team that built the agent.
+- **Lower coverage on other apps.** 3 of 9 on VAmPI. A new app needs a config file and a recording of normal use.
+- **The default demo replays an AI answer, it does not call a model.** The recording is the unedited answer of
+  `openai/gpt-oss-120b` through Groq on 27 December 2026, mistakes included. The screen and the log call it a replay.
+- **The model added no finding of its own.** On our app 24 of its 30 first suggestions matched our rules and 3 were
+  refused by validation. The checks that only the model suggested, there and on VAmPI, ended inconclusive.
+- **No check** for NoSQL, command or header injection, or CSRF. Reset-token expiry (`S26`) has a check that cannot be
+  proven in one run; it is the one planted issue we miss.
+- **No browser inside the agent.** It reads the front-end code, recorded traffic and logs.
+- **Synthetic data only.** Logs, DNS records and amounts are made up. They are not TBO data.
 
-| Metric | Result |
+## Read more
+
+| Document | What is in it |
 |---|---|
-| Seeded issues found (`bench/ground_truth.yaml`, synthetic) | **27 / 28** (only miss: `S26` reset token expiry — clock not movable) |
-| Planted scenarios (`bench/scenarios.yaml`) | **12 / 12** (caught on `v1.0.0`–`v1.3.0`) |
-| Precision / F1 | **100%** (`39/39` matched, `0` unmatched) / **0.9818** |
-| False positives on the fixed build | **0** |
-| Deploy to first proof | **4.9 s** (4.8 to 5.2) |
-| Whole demo, four deploys | **100.6 s** (99.5 to 100.9) |
-| Tickets auto-closed after the fix | **37 / 39** (2 open from `v1.3.0` refactor) |
-| Out-of-scope requests sent | **0** |
-| Audit chain valid | **True** (about 3,490 entries) |
-
-Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-
-## Limitations (stated before a judge asks)
-
-- **Not blind.** The target and its seeded issues were written by the team that built the agent. These
-  numbers are a regression score. Nobody outside the team has planted bugs for us, and OWASP crAPI has not
-  been run.
-- **Lower coverage on other apps.** On VAmPI the whole loop ran from a config file and a recording of two users,
-  and the first run found 3 of the 9 flaws in its README ([docs/EXTERNAL_RUNS.md](docs/EXTERNAL_RUNS.md)).
-- **The default demo replays one real model answer; it does not call a model.** The recording
-  (`demo/recordings/live/`) is the unedited answer that `openai/gpt-oss-120b` gave through Groq on 2026-12-27,
-  mistakes included. The UI, the audit log and the benchmarks call it a replay. For a live call, set
-  `GROQ_API_KEY` or `ANTHROPIC_API_KEY` and run `python -m demo.run_demo --llm groq` (or `anthropic`). The model
-  sees endpoint, field and parameter names, never values, and can only name a catalogued check for a known
-  endpoint. A check that only the model named waits for its own human decision.
-- **The model added no finding of its own.** In that run 24 of its suggestions matched our rules, 3 were refused by
-  validation, and the 3 that only the model made ended inconclusive. On VAmPI it suggested 12 checks and all of them ended
-  inconclusive. This is a small sample, not a quality claim
-  ([docs/EXTERNAL_RUNS.md](docs/EXTERNAL_RUNS.md)).
-- **No model is needed.** `python -m demo.run_demo --llm none` runs the same loop on the team's
-  `knowledge.yaml` rules alone. If a model fails in the middle of a run, the run goes on with those rules and
-  the earlier decisions, and the UI says so.
-- **Known gaps in coverage.** NoSQL, command and header injection and CSRF have no check. Reset token
-  expiry (`S26`) has a check but is not proven in one run. INV-04 and INV-07 are clean on the vulnerable
-  build because the target already enforces those rules.
-- Recon reads a regex-parsed bundle, a recorded HAR and logs. The knowledge graph adds a read-only
-  role crawl of the bundle's calls and OPTIONS introspection (see `docs/KNOWLEDGE_GRAPH.md`); there is
-  no headless browser.
-- Reserved actions (pay, cancel, refund, payout and similar) need a named human. In the demo a person
-  approves each check plan once, with a fixed request budget; the scripted `demo-operator` does it.
-- Severity amounts are assumptions for the synthetic app, not TBO figures.
-
-## Layout
+| [PS_COVERAGE](docs/PS_COVERAGE.md) | the problem statement line by line, with code, test and screen |
+| [BENCHMARKS](docs/BENCHMARKS.md) | every check, every miss and the timings |
+| [EXTERNAL_RUNS](docs/EXTERNAL_RUNS.md) | VAmPI, the real model and OWASP ZAP |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | modules, data flow and who owns what |
+| [SAFETY](docs/SAFETY.md) | the safety design and what it does not protect against |
+| [IDENTITY_THREAT_MODEL](docs/IDENTITY_THREAT_MODEL.md) | account takeover in detail |
+| [KNOWLEDGE_GRAPH](docs/KNOWLEDGE_GRAPH.md), [INVENTORY](docs/INVENTORY.md) | how the agent learns the app |
+| [DEMO_SCRIPT](docs/DEMO_SCRIPT.md) | a guided tour of the demo |
 
 ```
-preflight/   agent: safety (gateway, approvals, kill switch, audit), recon (bundle, HAR, logs, role
-             crawl, introspection, router dump), inventory, knowledge (application graph),
-             discovery (invariant schema, proposer, rulebook), llm, planning, execution (flow,
-             35 checks, verifier), triage, reporting, orchestrator, ui
-target/      synthetic B2B travel API (FastAPI), vulnerable/fixed deploys, traffic generator
-specs/       invariants.md: the team-authored property checks
-seeds/       defender-only ground truth (git-ignored)
-demo/        make demo runner, config, recorded LLM responses
-bench/       scorer that compares tickets with the ground truth
-tests/       unit tests, live end-to-end tests, and the build-failing guards
-docs/        PS_COVERAGE, ARCHITECTURE, SAFETY, BENCHMARKS, EXTERNAL_RUNS, DEMO_SCRIPT, KNOWLEDGE_GRAPH,
-             INVENTORY, Round 2 design: ROUND2_ARCHITECTURE, ROUND2_BASELINE_AUDIT, IDENTITY_THREAT_MODEL, ACCEPTANCE_MATRIX
-tools/       optional helpers run by a person, outside the agent (per-role browser HAR recorder)
+preflight/   the agent: safety, recon, inventory, knowledge, discovery, llm, planning, execution,
+             triage, reporting, orchestrator, ui
+target/      the synthetic travel API and its traffic generator
+demo/        the demo runner and the recorded model answers
+bench/       the scorer, the benchmark and the VAmPI run
+specs/       the 35 rules in words
+tests/       unit tests, end-to-end tests and the guards that fail the build
 ```
 
-## Ownership
-
-Each member owns, and can explain end to end, their modules. See `docs/ARCHITECTURE.md`.
+Team WeBallinCode · VoyageHack 4.0
