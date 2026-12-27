@@ -14,8 +14,8 @@ class AnthropicLLM(LiveLLM):
     def _headers(self) -> dict[str, str]:
         return {"x-api-key": self._key, "anthropic-version": "2023-06-01"}
 
-    def _body(self, system: str, question: str, schema: dict[str, Any]) -> dict[str, Any]:
-        return {"model": self.model, "max_tokens": self._max, "system": system,
+    def _body(self, system: str, question: str, schema: dict[str, Any], most: int) -> dict[str, Any]:
+        return {"model": self.model, "max_tokens": most, "system": system,
                 "messages": [{"role": "user", "content": question}],
                 "output_config": {"format": {"type": "json_schema", "schema": schema}}}
 

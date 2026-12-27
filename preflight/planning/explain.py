@@ -12,7 +12,8 @@ from preflight.discovery.invariant_schema import CATALOGUE, CheckPlan, base_id
 from preflight.execution.registry import check_for
 from preflight.knowledge.graph import KnowledgeGraph
 
-_SOURCE = {"live": "live AI proposal", "replay": "replayed AI proposal", "rules": "knowledge.yaml rule"}
+_SOURCE = {"live": "live AI proposal", "replay": "replayed AI proposal", "rules": "knowledge.yaml rule",
+           "model_reading": "knowledge.yaml rule on a route the AI read"}
 
 
 def explain(version: str, amap: dict[str, Any], graph: KnowledgeGraph | None, items: dict[str, Any],

@@ -7,9 +7,11 @@ import random
 import pytest
 
 from preflight.discovery.invariants import propose_invariants
+from preflight.discovery.routes import question as routes_question
 from preflight.inventory.classifier import classify
 from preflight.inventory.openapi_emitter import emit_openapi
 from preflight.knowledge.builder import Evidence, build_graph
+from preflight.knowledge.naming import Reader, load_naming
 from preflight.knowledge.policy import load_policy
 from preflight.llm import RecordedLLM
 from preflight.recon.api_map import ApiMap, placeholder
@@ -129,8 +131,20 @@ class SpyLLM(RecordedLLM):
 def test_no_llm_payload_holds_a_secret(recon):
     amap, _, _, secrets = recon
     llm = SpyLLM()
-    propose_invariants(llm, amap.to_dict(), 0.7)  # the only model call of a deploy
+    propose_invariants(llm, amap.to_dict(), 0.7)  # the only call when every route is understood
     assert len(llm.payloads) == 1 and '"api_map"' in llm.payloads[0]
     assert _leaks(llm.payloads[0], secrets) == []
     assert "agent@acme.test" not in llm.payloads[0]  # personal data is not sent either
     assert {j["session"] for j in amap.to_dict()["journeys"]} >= {"session-1", "session-2"}
+
+
+def test_the_question_about_unknown_routes_holds_no_secret(recon):
+    """As if no word, id or shape were known: every route is asked about."""
+    amap, _, _, secrets = recon
+    amap.reader = Reader(amap, [], load_naming().model_copy(update={"words": {}, "shapes": ()}))
+    try:
+        asked = json.dumps(routes_question(amap))
+    finally:
+        amap.reader = None
+    assert "/api/v1/auth/login" in asked and "new_password" in asked
+    assert _leaks(asked, secrets) == [] and "agent@acme.test" not in asked

@@ -13,6 +13,7 @@ live:
   groq:                      # its free plan allows about 8,000 tokens a minute, prompt and answer together
     model: openai/gpt-oss-120b
     max_tokens: 4500
+    max_tokens_for: {map_routes: 2000}  # asked just before the checks, and only about routes nobody can read
   anthropic:
     model: claude-haiku-5-5
     max_tokens: 8000         # its thinking counts as well

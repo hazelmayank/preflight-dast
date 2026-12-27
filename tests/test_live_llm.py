@@ -65,6 +65,16 @@ def test_a_live_call_goes_through_the_gateway_and_says_where_it_came_from(provid
     assert KEY in str(rig.sent[0].headers.raw) and KEY not in rig.gw.audit.path.read_text()
 
 
+def test_a_task_can_have_a_lower_token_limit_than_the_others(provider):
+    llm, rig, reply, _ = provider
+    llm = type(llm)(rig.gw, KEY, "model-x", 4000, {"map_routes": 900})
+    rig.handler = lambda r: httpx.Response(200, json=reply(json.dumps(REPLY)))
+    for task in ("propose_invariants", "map_routes"):
+        llm.complete_json(task, "s", {}, INVARIANTS_SCHEMA)
+    limits = [json.loads(r.content) for r in rig.sent]
+    assert [b.get("max_tokens") or b["max_completion_tokens"] for b in limits] == [4000, 900]
+
+
 def _values(obj):
     if isinstance(obj, dict):
         yield obj

@@ -26,6 +26,7 @@ from preflight.safety.files import read_file
 NAMING_PATH = Path(__file__).with_name("naming.yaml")
 _VERSION = re.compile(r"^v\d+$")
 _STATE = re.compile(r"^(status|state)$", re.IGNORECASE)
+_ROUTE = re.compile(r"(GET|POST|PUT|PATCH|DELETE)(\|(POST|PUT|PATCH|DELETE))* (/([a-z-]+|\{id\}))+")
 
 
 class NamingError(ValueError):
@@ -76,6 +77,7 @@ class Naming(BaseModel):
     roots: frozenset[str]
     outside: frozenset[str]
     words: dict[str, tuple[str, ...]]
+    routes: dict[str, str]  # "METHOD /path" -> what it is for: all a model may name
     shapes: tuple[Shape, ...]
 
     @model_validator(mode="after")
@@ -85,9 +87,11 @@ class Naming(BaseModel):
             for other in others:
                 if _norm(other) in ours or seen.setdefault(_norm(other), word) != word:
                     raise ValueError(f"{other!r} is listed for {word!r} and already means something else")
-        for s in self.shapes:
-            if unknown := {x for x in s.path.split("/") if x and x != "{id}"} - set(self.words):
-                raise ValueError(f"shape {s.route} uses {sorted(unknown)}, which are not under words")
+        for route in (*(s.route for s in self.shapes), *self.routes):
+            if not _ROUTE.fullmatch(route):
+                raise ValueError(f"not a route: {route!r}")
+            if unknown := {x for x in route.split(" ")[1].split("/") if x and x != "{id}"} - set(self.words):
+                raise ValueError(f"{route} uses {sorted(unknown)}, which are not under words")
         return self
 
     def word(self, segment: str) -> str | None:
@@ -109,7 +113,7 @@ def load_naming(path: Path | str = NAMING_PATH) -> Naming:
 @dataclass(frozen=True)
 class Reading:
     path: str  # our template for the route; the route's own when nothing is known about it
-    how: str = "name"  # name: our words or a listed synonym | data, shape: worked out, a person confirms
+    how: str = "name"  # name: our words or a listed synonym | data, shape, model: a person confirms
     why: str = ""
     params: Mapping[str, str] = field(default_factory=dict)  # our parameter name -> the route's own
 
@@ -141,6 +145,37 @@ class Reader:
             self._read[key] = self._reading(method, path, self.amap.endpoints.get(key))
         return self._read[key]
 
+    def unread(self) -> list[str]:
+        """The mapped routes with a word nobody here knows: what a model may be asked about."""
+        out = []
+        for key, e in sorted(self.amap.endpoints.items()):
+            segs = self.of(e.method, e.path).path.split("/")[1:]
+            words = [s for s in segs if s and not s.startswith("{") and not _VERSION.match(s)]
+            if not e.path.startswith("/_") and any(self.naming.word(s) is None and s not in self.roots
+                                                   for s in words):
+                out.append(key)
+        return out
+
+    def accept(self, key: str, means: str, why: str) -> Reading:
+        """Take a model's word for what an unread route is, if it can be that route at all. Raises ValueError
+        with the reason when it cannot."""
+        if key not in self.unread():
+            raise ValueError("not one of the routes that were asked about")
+        if means not in self.naming.routes:
+            raise ValueError(f"{means!r} is not a route it may name")
+        method, _, path = key.partition(" ")
+        methods, _, ours = means.partition(" ")
+        if method not in methods.split("|"):
+            raise ValueError(f"{means} is not a {method} route")
+        have, want = path_params(path), ours.count("{id}")
+        if len(have) < want or bool(have) != bool(want) or path.endswith("}") != ours.endswith("}"):
+            raise ValueError(f"the ids in {path} do not fit {ours}")
+        words = ours.strip("/").split("/")
+        if words[0] not in self.naming.outside:
+            words = ["api", _version(path), *words]
+        self._read[key] = self._made(path, ["", *words], "model", why)
+        return self._read[key]
+
     def _reading(self, method: str, path: str, e: Endpoint | None) -> Reading:
         words, how, why = _by_words(path, self.naming, self.nouns, self.roots)
         if self.login_path and method == "POST" and path == self.login_path:
@@ -153,6 +188,10 @@ class Reader:
                 how, why = "shape", "its fields and answers are those of " + fits[0]
             elif fits:
                 why = "could be " + " or ".join(fits)
+        return self._made(path, words, how, why)
+
+    @staticmethod
+    def _made(path: str, words: list[str], how: str, why: str) -> Reading:
         ours = name_params(words, lambda s: s.startswith("{"))
         # paired from the end: a route may have more ids in front than ours has
         params = dict(zip(reversed(path_params(ours)), reversed(path_params(path)), strict=False))

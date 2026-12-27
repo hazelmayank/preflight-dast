@@ -93,6 +93,7 @@ def test_tickets_are_compared_with_the_ground_truth_on_the_original_route():
 
 def test_the_summary_line_says_what_was_missed():
     text = line({"dialect": "x", "seeded_found": ["S01"], "seeded_missed": ["S02"], "findings": 3,
+                 "findings_through_the_model": 1,
                  "resolved": 3, "false_positives_fixed_build": 0, "tickets_without_a_planted_bug": [],
                  "seconds": 60, "safety": {"out_of_scope_sent": 0}})
     assert "1/2 planted bugs (missed S02)" in text and "0 false positives" in text

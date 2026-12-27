@@ -312,3 +312,34 @@ def test_human_queue_reserves_fixed_height_with_zero_layout_shift(live_ui):
             assert after["checksTop"] == before["checksTop"], (before, after)
             page.close()
         browser.close()
+
+
+def test_the_person_who_confirms_sees_what_a_route_was_taken_for_and_why(live_ui):
+    url, out = live_ui
+    why = "read as /api/v1/admin/tenants/{tenant_id}/users: groq says so: <b>r</b>"
+    where = {"kind": "role_boundary", "statement": "s", "method": "GET", "endpoint": "/x/{id}/limom",
+             "params": {}, "confidence": 0.5}
+    inv = {**where, "id": "INV-03@GET /x/{id}/limom",
+           "evidence": ["knowledge.yaml applicability rule [0] for INV-03",
+                        f"GET /x/{{id}}/limom {why}"]}
+    item = {"invariant": inv, "status": "proposed", "low_confidence": True, "decided_by": None,
+            "decided": None, "active": True, "source": "model_reading"}
+    (out / "rulebook.json").write_text(json.dumps({"items": {inv["id"]: item}}), encoding="utf-8")
+    llm = {"client": "groq", "mode": "live", "routes": {"asked": 3, "read": 1, "rejected": 1}}
+    (out / "state.json").write_text(json.dumps({
+        "state": "PROPOSING", "version": "v1.0.0", "events": [], "llm": llm,
+        "invariants": [{**inv, "status": "proposed", "low_confidence": True}]}), encoding="utf-8")
+    with sync_playwright.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except Exception as exc:  # pragma: no cover - environment without chromium binary
+            pytest.skip(f"chromium binary unavailable: {exc}")
+        page = browser.new_page()
+        page.goto(url, wait_until="networkidle")
+        page.wait_for_selector("#human .human-card", timeout=5000)
+        card = page.inner_text("#human .human-card")
+        assert why in card  # shown as text, not as HTML
+        assert "applicability rule" not in card
+        said = page.text_content("#llm")
+        assert "routes with unknown names: 3, read by the model: 1, answers refused: 1" in said
+        browser.close()
