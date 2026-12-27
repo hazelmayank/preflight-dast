@@ -11,7 +11,7 @@ The graph is information, not a verdict. Findings still need a passing control a
 
 | Source | Module | Requests | What it adds |
 |---|---|---|---|
-| Front-end bundle | `recon/js_parser.py` | 2 GETs | endpoints the UI advertises, body field names |
+| Front-end bundle | `recon/js_parser.py` | 2 GETs | endpoints the UI advertises, body field names; reads helper calls, `fetch`, `axios` and path constants |
 | Recorded journeys (HAR) | `recon/har_parser.py` | none | endpoints, roles, tenants, parameter values, workflow order |
 | Access logs, 30 and 90 days | `recon/logs.py` | none | live traffic, ids, active / zombie / shadow labels |
 | Role crawl | `recon/crawler.py` | GET only | per role: reads allowed (2xx) and refused (401/403), response field names |
