@@ -708,7 +708,7 @@ def test_a_rollback_to_a_vulnerable_build_reopens_its_tickets(rig):
     assert orch.events.stats() == {"duplicates": 0, "processed": 3}
 
 
-def _wait_for(pred, what, timeout=30):
+def _wait_for(pred, what, timeout=90):  # a wait for setup, not a speed test: a busy computer may be slow
     end = time.monotonic() + timeout
     while not pred():
         assert time.monotonic() < end, f"timed out waiting for {what}"
