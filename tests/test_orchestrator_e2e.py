@@ -466,7 +466,7 @@ class FakeLive:
 
 
 REFUNDS = "/api/v1/bookings/{booking_id}/refunds"
-ONLY_MODEL = ("INV-12", "GET /api/v1/bookings/{booking_id}")  # there is no text query to inject into here
+ONLY_MODEL = ("INV-12", "GET /api/v1/bookings/{booking_id}")  # no query to inject; its id is a path param
 
 
 def test_a_live_model_adds_checks_beside_the_rules_and_its_answer_can_be_replayed(rig, tmp_path):
@@ -494,7 +494,9 @@ def test_a_live_model_adds_checks_beside_the_rules_and_its_answer_can_be_replaye
     assert source[f"INV-01@POST {REFUNDS}"] == ("live", False)
     assert source[only] == ("live", True)  # no rule backs it, so it waited for its own decision
     assert not [i for i in source if "made/up" in i]
-    assert orch.checks[only]["status"] == "inconclusive"  # a wrong idea costs a check, never a false finding
+    # the model's endpoint has no query to inject, but its id is a path parameter the check tests; the
+    # booking read holds, so the idea is rejected. A wrong idea costs a check, never a false finding.
+    assert orch.checks[only]["status"] == "rejected"
 
     saved = json.loads((orch.cfg.out_dir / "llm" / "propose_invariants-v1.0.0.json").read_text())
     assert saved["source"].startswith("recorded from a live call to a test double on 20")

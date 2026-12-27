@@ -55,9 +55,9 @@ def _target_personas(ctx: CheckContext, plan: CheckPlan, session: str | None) ->
     if plan.check == "unsigned_webhook":  # the forged callback carries no session
         return {WEBHOOK_ACTOR}
     out = {session} if session else set()
-    if plan.check == "ownership_modify":  # the variation: an agent of another agency sends the same change
+    if plan.check == "ownership_modify":  # the variation: a different owner sends the same change
         owner = next((a for a in accts if a.email == session), None)
-        out |= _names(accts, lambda a: a.role == "agent" and a.email != session
+        out |= _names(accts, lambda a: a.email != session
                       and (owner is None or a.tenant != owner.tenant))
     return out
 

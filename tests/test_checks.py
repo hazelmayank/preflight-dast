@@ -479,3 +479,125 @@ def test_a_payout_that_is_accepted_but_cut_to_the_balance_is_not_a_finding():
                      endpoint="/api/v1/wallet/payouts")
     r = inv24_balance_floor(ctx, plan, True)
     assert r.violated is False and wallet["balance"] == 0.0  # accepted (200), yet never below zero
+
+
+# -- Issue 5: cross-owner changes and path-id injection on third-party shapes ---------------------------
+def _request(session, path, template, method):
+    from preflight.execution.flow import Request
+
+    return Request(session, "tok-" + session, method, path, {}, template, "T")
+
+
+def test_the_ownership_check_prefers_an_agent_of_another_owner():
+    """When an agent of a different owner exists it is chosen over other roles, as on the travel app."""
+    from types import SimpleNamespace
+
+    from preflight.execution.checks import inv07_ownership_modify
+    from preflight.execution.client import Exchange
+
+    owner = Account("t1_agent", "T1", "agent", "a@t1.test", "pw")
+    other_admin = Account("t2_admin", "T2", "admin", "b@t2.test", "pw")
+    other_agent = Account("t3_agent", "T3", "agent", "c@t3.test", "pw")
+    logins = {a.name: SimpleNamespace(tenant_id=a.tenant, token="tok-" + a.name)
+              for a in (owner, other_admin, other_agent)}
+    sent = []
+
+    def send(req, label, token=None, actor=""):
+        sent.append(actor)
+        return Exchange(label, actor, "DELETE", req.path, "u" + req.path, 200, None, raw="{}")
+
+    path, concrete = "/users/v1/{username}/password", "/users/v1/alice/password"
+    flow = SimpleNamespace(find=lambda m, t: 0, steps=[SimpleNamespace(tenant_id="T1")],
+                           prepare=lambda *a, **k: None,
+                           request_for=lambda run, i: _request("t1_agent", concrete, path, "DELETE"))
+    ctx = SimpleNamespace(flow=flow, accounts=[owner, other_admin, other_agent],
+                          login=lambda a, **k: logins[a.name], send=send)
+    plan = CheckPlan(invariant_id="INV-07@DELETE " + path, check="ownership_modify", method="DELETE",
+                     endpoint=path)
+    r = inv07_ownership_modify(ctx, plan, True)
+    assert r.violated is True and r.control_ok is True
+    assert sent[-1] == "t3_agent"  # the agent of another owner, not the admin
+
+
+def test_the_ownership_check_falls_back_to_a_non_agent_of_another_owner():
+    """VAmPI has only admin accounts; with no agent of another owner the check still sends the change."""
+    from types import SimpleNamespace
+
+    from preflight.execution.checks import inv07_ownership_modify
+    from preflight.execution.client import Exchange
+
+    owner = Account("t1_admin", "T1", "admin", "a@t1.test", "pw")
+    other = Account("t2_admin", "T2", "admin", "b@t2.test", "pw")
+    logins = {a.name: SimpleNamespace(tenant_id=a.tenant, token="tok-" + a.name) for a in (owner, other)}
+    sent = []
+
+    def send(req, label, token=None, actor=""):
+        sent.append(actor)
+        return Exchange(label, actor, "PUT", req.path, "u" + req.path, 200, None, raw="{}")
+
+    path, concrete = "/users/v1/{username}/email", "/users/v1/alice/email"
+    flow = SimpleNamespace(find=lambda m, t: 0, steps=[SimpleNamespace(tenant_id="T1")],
+                           prepare=lambda *a, **k: None,
+                           request_for=lambda run, i: _request("t1_admin", concrete, path, "PUT"))
+    ctx = SimpleNamespace(flow=flow, accounts=[owner, other],
+                          login=lambda a, **k: logins[a.name], send=send)
+    plan = CheckPlan(invariant_id="INV-07@PUT " + path, check="ownership_modify", method="PUT", endpoint=path)
+    r = inv07_ownership_modify(ctx, plan, True)
+    assert r.violated is True and sent[-1] == "t2_admin"
+
+
+def test_inject_path_adds_the_condition_only_to_the_id_segment():
+    from preflight.execution.surface_checks import _inject_path
+
+    out = _inject_path("/users/v1/{username}", "/users/v1/alice?x=1", "' AND '1'='1")
+    assert out == "/users/v1/alice%27%20AND%20%271%27%3D%271"  # only the id segment, percent-encoded
+    assert _inject_path("/users/v1/{username}", "/users/v1/alice", "x").startswith("/users/v1/alice")
+
+
+def _sqli_path_ctx(record, *, parameterised):
+    """A stand-in for a user-by-id read. ``parameterised`` True: the id is one value, so an always-true
+    condition returns no record (safe). False: the condition changes the query and the record comes back."""
+    from types import SimpleNamespace
+    from urllib.parse import unquote
+
+    from preflight.execution.client import Exchange
+
+    template, concrete = "/users/v1/{username}", "/users/v1/alice"
+
+    def answer(method, p, label):
+        raw = unquote(p)
+        if raw.endswith("'1'='1"):
+            body = None if parameterised else record  # the injected true condition
+        elif raw.endswith("'1'='2"):
+            body = None  # the injected false condition always returns nothing
+        else:
+            body = record  # the plain read
+        status = 200 if body is not None else 404
+        return Exchange(label, "a", method, p, "u" + p, status, None,
+                        raw=json.dumps(body) if body is not None else "")
+
+    flow = SimpleNamespace(find=lambda m, t: 0, steps=[SimpleNamespace(query={})],
+                           prepare=lambda *a, **k: None,
+                           request_for=lambda run, i: _request("alice", concrete, template, "GET"))
+    return SimpleNamespace(flow=flow, call=lambda m, p, **k: answer(m, p, k.get("label", "")))
+
+
+def test_a_path_id_that_changes_the_query_is_a_finding():
+    from preflight.execution.surface_checks import inv12_sql_injection
+
+    ctx = _sqli_path_ctx({"username": "alice", "email": "a@t.test"}, parameterised=False)
+    plan = CheckPlan(invariant_id="INV-12@GET /users/v1/{username}", check="sql_injection", method="GET",
+                     endpoint="/users/v1/{username}")
+    r = inv12_sql_injection(ctx, plan, True)
+    assert r.violated is True and r.control_ok is True
+    assert r.impact["variations"] == ["boolean_path"] and r.impact["parameter"] == "username"
+
+
+def test_a_path_id_treated_as_one_value_is_clean():
+    from preflight.execution.surface_checks import inv12_sql_injection
+
+    ctx = _sqli_path_ctx({"username": "alice", "email": "a@t.test"}, parameterised=True)
+    plan = CheckPlan(invariant_id="INV-12@GET /users/v1/{username}", check="sql_injection", method="GET",
+                     endpoint="/users/v1/{username}")
+    r = inv12_sql_injection(ctx, plan, True)
+    assert r.violated is False and r.control_ok is True  # read works, but the id never changed the query

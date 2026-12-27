@@ -185,18 +185,19 @@ def inv06_valid_transitions(ctx: CheckContext, plan: CheckPlan, with_control: bo
 
 # -- INV-07 ownership required to modify -------------------------------------------------------
 def inv07_ownership_modify(ctx: CheckContext, plan: CheckPlan, with_control: bool) -> CheckResult:
-    idx, proof, control_ok = ctx.flow.find("POST", plan.endpoint), [], None
+    idx, proof, control_ok = ctx.flow.find(plan.method, plan.endpoint), [], None
     owner_tid = ctx.flow.steps[idx].tenant_id
     if with_control:
         req = ctx.flow.request_for(ctx.flow.prepare(idx, purpose=plan.invariant_id), idx)
-        ex = ctx.send(req, "normal: the owning agency cancels its booking")
+        ex = ctx.send(req, "normal: the owner makes the change")
         control_ok, proof = ex.ok, [ex]
     req = ctx.flow.request_for(ctx.flow.prepare(idx, purpose=plan.invariant_id), idx)
-    other = next((a for a in ctx.accounts if a.role == "agent"
-                  and ctx.login(a).tenant_id != owner_tid), None)
+    # someone who owns different data: a different tenant_id when signed in. Prefer an agent, else anyone.
+    other = next((a for a in sorted(ctx.accounts, key=lambda a: a.role != "agent")
+                  if ctx.login(a).tenant_id != owner_tid), None)
     if other is None:
-        raise Inconclusive("no agent from a different agency")
-    ex = ctx.send(req, "variation: a different agency cancels that booking",
+        raise Inconclusive("no account that belongs to a different owner")
+    ex = ctx.send(req, "variation: a different owner sends the same change",
                   token=ctx.login(other).token, actor=other.name)
     return _res(plan, ex.ok, control_ok, [ex], control=proof, cross_tenant=True)
 
