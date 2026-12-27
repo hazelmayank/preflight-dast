@@ -23,10 +23,6 @@ import yaml
 from preflight.execution.verifier import Finding, curl_repro
 
 HERE = Path(__file__).parent
-CAUSE_TEXT = {  # what each named cause means, for titles and the root-cause line
-    "role-fields": "a read gives a lower role internal or personal fields (field-level authorisation)",
-    "internal-route": "an internal route answers with no login",
-}
 
 
 @dataclass
@@ -220,25 +216,35 @@ def scope_of(f: Finding, actors: dict[str, dict[str, str]] | None = None) -> dic
             "resources": sorted({e["path"].split("?")[0] for e in f.proof})[:10]}
 
 
-def impact_text(f: Finding, cfg: dict[str, Any] | None = None) -> str:
+def title_text(f: Finding, cfg: dict[str, Any] | None = None) -> str:
+    """What is wrong and where, for example "Account takeover: PATCH /api/v1/agency/profile/email"."""
     cfg = cfg or _load("severity.yaml")
-    parts = []
+    return f"{cfg['cause_titles'].get(f.cause) or cfg['impact'][f.kind]['title']}: {f.method} {f.endpoint}"
+
+
+def impact_text(f: Finding, cfg: dict[str, Any] | None = None) -> str:
+    """The harm this kind of finding does, then what was measured here."""
+    from preflight.execution.registry import check_for
+
+    cfg = cfg or _load("severity.yaml")
+    parts = [cfg["impact"][f.kind]["harm"]]
     money = float(f.impact.get("money_delta_inr", 0) or 0)
     if money:
         n = cfg["assumed_exploits_per_day"]
         parts.append(f"INR {money:,.0f} per attempt; about INR {money * n:,.0f}/day at an assumed "
                      f"{n} attempts/day (assumption, not TBO data)")
-    if f.impact.get("cross_tenant"):
-        parts.append("one agency can reach another agency's data or bookings")
-    if f.impact.get("privilege"):
-        parts.append("a low-privilege role can perform admin-only actions")
     if f.impact.get("data_exposure"):
         who = "anyone, with no login," if f.impact.get("unauthenticated") else "a lower role"
         parts.append(f"{who} sees sensitive fields: " + ", ".join(f.impact.get("fields", [])[:6]))
     elif f.impact.get("unauthenticated"):  # INV-17
-        parts.append(f"an old API version answers with no login what {f.impact.get('current_version')} "
-                     "refuses (fields: " + ", ".join(f.impact.get("fields", [])[:6]) + ")")
-    return "; ".join(parts) or "business rule violated"
+        parts.append(f"with no login it returns what {f.impact.get('current_version')} refuses (fields: "
+                     + ", ".join(f.impact.get("fields", [])[:6]) + ")")
+    if skipped := f.impact.get("skipped_steps"):  # INV-06
+        parts.append("it was accepted without " + ", ".join(f"POST {s}" for s in skipped))
+    proven = f.impact.get("variations") or []
+    if proven and len(check_for(f.kind).variations) > 1:  # which of the check's variations it is
+        parts.append("proven here: " + ", ".join(str(v).replace("_", " ") for v in proven))
+    return "; ".join(parts)
 
 
 # -- past findings -------------------------------------------------------------------------------------------

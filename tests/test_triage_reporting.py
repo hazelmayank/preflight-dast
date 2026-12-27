@@ -1,11 +1,12 @@
 import time
+from typing import get_args
 
 import pytest
 
-from preflight.discovery.invariant_schema import CheckPlan
+from preflight.discovery.invariant_schema import CheckPlan, InvariantKind
 from preflight.execution.verifier import Finding
 from preflight.reporting.tickets import TicketStore
-from preflight.triage.triage import dedupe, impact_text, owner_for, severity, triage
+from preflight.triage.triage import _load, dedupe, impact_text, owner_for, severity, title_text, triage
 
 
 def finding(kind="refund_bound", inv="INV-01", endpoint="/api/v1/bookings/{booking_id}/refunds",
@@ -30,6 +31,35 @@ def test_severity_by_business_impact():
 def test_impact_text_labels_assumptions():
     t = impact_text(finding(money_delta_inr=5000))
     assert "5,000" in t and "assumption" in t
+
+
+@pytest.mark.parametrize("kind", get_args(InvariantKind))
+def test_every_kind_says_what_is_wrong_and_what_it_costs(kind):
+    f = finding(kind, "INV-00")  # nothing measured: the text must stand without any facts
+    harm = _load("severity.yaml")["impact"][kind]["harm"]
+    assert impact_text(f) == harm and len(harm) > 40
+    title = title_text(f)
+    assert title.endswith(": POST /api/v1/bookings/{booking_id}/refunds") and title.count("/api/v1/") == 1
+    assert kind not in title and "INV-" not in title
+
+
+def test_no_impact_text_is_left_over_for_a_kind_that_does_not_exist():
+    cfg = _load("severity.yaml")
+    assert set(cfg["impact"]) == set(cfg["base"]) == set(get_args(InvariantKind))
+
+
+def test_the_impact_names_what_was_proven():
+    f = finding("recovery_binding", "INV-09", variations=["reused_token", "swapped_account"])
+    assert impact_text(f).endswith("proven here: reused token, swapped account")
+    assert "proven here" not in impact_text(finding("account_takeover", "INV-30", variations=["takeover"]))
+    f = finding("valid_transitions", "INV-06", skipped_steps=["/api/v1/bookings/{booking_id}/pay"])
+    assert "without POST /api/v1/bookings/{booking_id}/pay" in impact_text(f)
+
+
+def test_a_named_cause_has_its_own_title():
+    f = finding("no_sensitive_exposure", "INV-08", endpoint="/internal/debug/config", method="GET")
+    f.cause = "internal-route"
+    assert title_text(f) == "Internal route open without a login: GET /internal/debug/config"
 
 
 def test_owner_lookup():

@@ -56,6 +56,8 @@ def test_the_generated_personas_load_and_every_secret_is_masked(tmp_path):
     assert victim.password not in repr(victim) and victim.mailbox_key not in repr(victim)
     for secret in (victim.password, victim.mailbox_key, victim.spare_mailbox_key):
         assert redaction.scrub(f"value {secret} here") == "value [REDACTED] here"
+    assert (victim.tenant, victim.role) == ("acme", "agent")  # shown on tickets
+    assert (personas[0].tenant, personas[0].role) == ("beta", "agent")
     # the account the recorded journeys sign in as is never handed to a check
     assert "victim_60" not in {x.name for x in personas}
 

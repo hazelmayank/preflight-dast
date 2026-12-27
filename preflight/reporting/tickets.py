@@ -23,7 +23,7 @@ import yaml
 from preflight.discovery.invariant_schema import CheckPlan, slug
 from preflight.reporting import exports, repro_script
 from preflight.safety.files import locked, read_file, replace_file
-from preflight.triage.triage import CAUSE_TEXT, Triaged
+from preflight.triage.triage import Triaged, title_text
 
 FIXES = Path(__file__).with_name("fixes.yaml")
 SEVERITY = Path(__file__).parent.parent / "triage" / "severity.yaml"
@@ -88,7 +88,6 @@ class TicketStore:
         n = 2
         while tid in taken:  # two root causes of one invariant that name no cause: keep both
             tid, n = f"FIND-{slug(f.invariant_id)}-{n}", n + 1
-        what = CAUSE_TEXT.get(f.cause, f"violates '{f.kind}'")
         now, review = _now(), needs_review(tri.severity)
         ticket = {
             "id": tid, "invariant_id": f.invariant_id, "kind": f.kind, "cause": f.cause,
@@ -96,7 +95,7 @@ class TicketStore:
             "severity": tri.severity, "severity_reasons": tri.severity_reasons, "cvss_vector": tri.cvss,
             "confidence": tri.confidence, "confidence_reasons": tri.confidence_reasons,
             "scope": tri.scope, "owner": tri.owner,
-            "title": f"{f.invariant_id}: {f.method} {f.endpoint}: {what}",
+            "title": title_text(f),
             "method": f.method, "endpoint": f.endpoint, "impact": tri.impact,
             "preconditions": list(spec.prerequisites) if spec else [],
             "expected": spec.baseline if spec else "the invariant holds",

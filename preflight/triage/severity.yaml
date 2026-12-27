@@ -48,3 +48,127 @@ anonymous_kinds: [anonymous_access, legacy_version_parity, unsigned_webhook, uns
 # differ) rather than seen in stored state: their confidence is medium.
 inferred_kinds: [rate_limit, reset_token_strength, login_hardening]
 review_from: high  # findings at or above this severity wait for a named human before they are ticketed
+# What each finding is called on a ticket, and the harm it does, for a reader who does not know the check.
+# The measured facts (rupees, exposed fields, the variations proven) are added after the harm.
+impact:
+  refund_bound:
+    title: Refund above the amount paid
+    harm: a booking can be refunded for more than was paid for it, so money leaves the business
+  no_double_refund:
+    title: Same booking refunded twice
+    harm: one payment can be refunded again, so the business pays the same money back twice
+  price_integrity:
+    title: Charged price differs from the quote
+    harm: a booking can be charged at a price the server never quoted
+  valid_transitions:
+    title: Booking step accepted out of order
+    harm: a booking step runs although a step it depends on never happened, so a ticket or a refund can be
+      given with no payment or cancellation behind it
+  tenant_isolation_read:
+    title: Another agency's records are readable
+    harm: one agency can read another agency's records
+  role_boundary:
+    title: Admin action open to a lower role
+    harm: a low-privilege user can call an action meant for admins only
+  ownership_modify:
+    title: Another agency's booking can be changed
+    harm: one agency can cancel or change a booking that belongs to another agency
+  no_sensitive_exposure:
+    title: Sensitive fields in a response
+    harm: a response gives out fields its reader should not see
+  mass_assignment:
+    title: User can raise their own role
+    harm: a user can make themselves an admin by adding a role field to an ordinary profile edit
+  client_price_override:
+    title: Client sets the price
+    harm: the server stores a total the client sent, so a booking is sold for whatever the client chooses
+  client_markup_override:
+    title: Client sets the agency's markup
+    harm: the server stores a markup the client sent, so the agency's margin on a sale can be removed
+  quantity_bounds:
+    title: Zero or negative quantity is priced
+    harm: a zero or negative number of passengers gives a price of zero or less, so a booking costs nothing
+  single_use_discount:
+    title: Discount code works more than once
+    harm: one coupon can be applied again and again to a booking, and each time the price drops
+  rebook_consistency:
+    title: Rebooked payment counted twice
+    harm: after a rebook the same payment counts for the new booking and can still be refunded on the old one
+  balance_floor:
+    title: Payout above the wallet balance
+    harm: an agency can withdraw more than its wallet holds, so its credit line is paid out as cash (the test
+      asks for one rupee too much, so the figure is not the limit of the loss)
+  concurrent_refund:
+    title: Refund paid twice when sent in parallel
+    harm: two copies of one refund request sent at the same moment are both paid
+  recovery_binding:
+    title: Password-reset token is not bound to its account
+    harm: a password-reset token works a second time or on another account, so someone else can set the
+      owner's password and sign in as them
+  identity_change_proof:
+    title: Sign-in e-mail changes without proof
+    harm: whoever holds a copied session can move the account to an e-mail address of their own, which is the
+      step before a takeover
+  session_revocation:
+    title: Old session keeps working
+    harm: a stolen session outlives a logout, a password change or a reset, so the owner cannot shut the
+      thief out
+  login_hardening:
+    title: Login helps an attacker guess accounts
+    harm: login tells which accounts exist or allows unlimited password guesses, so breaking in by guessing
+      becomes practical
+  session_rotation:
+    title: Session keeps its id after step-up
+    harm: someone who knew the session id before step-up holds the elevated session afterwards
+  reset_token_strength:
+    title: Password-reset token can be predicted
+    harm: an attacker can work out another account's reset token from their own and set its password
+  reset_token_expiry:
+    title: Password-reset token does not expire
+    harm: a reset link found later in an old mailbox or log still opens the account
+  account_takeover:
+    title: Account takeover
+    harm: a chain of identity flaws lets someone with a copied session sign in as the owner with a password
+      of their own, and use everything the account can reach
+  sql_injection:
+    title: SQL injection
+    harm: a client can rewrite the database query, so it can read records the API never meant to return
+  ssrf:
+    title: Server fetches internal addresses for a client
+    harm: a client can make the server call internal addresses, such as the cloud metadata service that hands
+      out credentials
+  unsigned_webhook:
+    title: Unsigned supplier callback accepted
+    harm: anyone who knows the address can mark an unpaid booking as confirmed, so travel is given out with no
+      payment
+  file_access:
+    title: Unsafe upload accepted
+    harm: an upload can be stored as a web page that runs in another user's browser, or be written outside the
+      upload folder
+  error_leak:
+    title: Error shows server internals
+    harm: an error returns a stack trace or internal names, which shows an attacker where to aim
+  rate_limit:
+    title: No visible rate limit on login
+    harm: nothing shows that repeated logins are slowed down; on its own this is hygiene, not a break-in
+  anonymous_access:
+    title: Endpoint answers without a login
+    harm: anyone can call an endpoint that should need a login and read what it returns
+  open_redirect:
+    title: Open redirect
+    harm: a link that starts with the real site can send a user to an attacker's page, which makes phishing
+      convincing
+  unsigned_token:
+    title: Unsigned token accepted
+    harm: a caller can write their own token with no signature and act as any partner
+  template_injection:
+    title: Server evaluates text sent by a client
+    harm: template text a client sends is evaluated by the server, which can lead to reading server data or
+      running code
+  legacy_version_parity:
+    title: Old API version skips the login
+    harm: an old API version still answers what the current version refuses
+# Two findings of one kind can have different causes: a named cause has its own ticket title.
+cause_titles:
+  role-fields: Internal or personal fields shown to a lower role
+  internal-route: Internal route open without a login
