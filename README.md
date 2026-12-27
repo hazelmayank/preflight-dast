@@ -216,7 +216,7 @@ History: opened (v1.0.0, reproduced 2x) -> resolved (v1.1.0: invariant holds, no
 | Single egress | `preflight/safety/gateway.py` is the only network I/O | `tests/test_egress_guard.py` (AST) fails the build on any other `requests`/`httpx`/`urllib`/`aiohttp`/`socket` import |
 | Hard ceiling | `ceiling.py`: loopback or the Compose `target` service, port 8000 | `scope.yaml` may only narrow it; a wider config stops the gateway at start-up (`tests/test_ceiling.py`) |
 | Scope allowlist | `scope.yaml`, localhost only | one canonical URL is checked, approved and sent; refusals audited; SHA-256 of policy files trips the kill switch on tamper |
-| LLM channel | separate allowlist, **empty by default** | the demo never needs it; live mode needs an explicit `llm_hosts` entry, and only `POST https://api.anthropic.com/v1/messages` can ever be reached |
+| LLM channel | separate allowlist, **empty by default** | the demo never needs it; a live model needs its own scope file (`demo/live.scope.yaml`), and only `POST https://api.anthropic.com/v1/messages` and `POST https://api.groq.com/openai/v1/chat/completions` can ever be reached |
 | Rate limit + backoff | `limits.yaml` | token bucket; exponential backoff on p90 latency or 5xx rate |
 | Human approval | `reserved_actions.yaml` | pay / cancel / refund / role change / supplier callback held; approval is bound to the exact request and caller, single use, expiring, and names the person in the audit log |
 | No auto-approve | `approval.py`, `rulebook.py` | `tests/test_no_auto_approve.py` fails the build if agent code approves or confirms |
@@ -249,8 +249,11 @@ Full table, per-check results and every miss: [docs/BENCHMARKS.md](docs/BENCHMAR
   numbers are a regression score. The planned blind runs (OWASP crAPI, VAmPI, a teammate-seeded app)
   have **not** been run in full.
 - **The LLM step is a replay of hand-authored fixtures** in `demo/recordings/`, labelled as such in the
-  UI, the audit log and the benchmarks. Model quality is unmeasured. A live Anthropic provider exists
-  but is untested against the real API and is closed by default.
+  UI, the audit log and the benchmarks. A live model is opt-in: set `GROQ_API_KEY` or `ANTHROPIC_API_KEY`
+  and run `python -m demo.run_demo --llm groq` (or `anthropic`). It sees endpoint, field and parameter names,
+  never values, and can only name a catalogued check for a known endpoint. A check that only the model named
+  waits for its own human decision. Its answers are saved in `out/llm/`. No run with a real model has been
+  measured yet, so model quality is unmeasured.
 - **No model is needed.** `python -m demo.run_demo --llm none` runs the same loop on the team's
   `knowledge.yaml` rules alone. If a model fails in the middle of a run, the run goes on with those rules and
   the earlier decisions, and the UI says so.

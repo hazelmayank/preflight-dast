@@ -36,7 +36,7 @@ from bench.score import score, write_report  # noqa: E402
 from preflight.discovery.invariant_schema import base_id  # noqa: E402
 from preflight.discovery.rulebook import Rulebook  # noqa: E402
 from preflight.llm.base import PROVIDER_ENV  # noqa: E402
-from preflight.orchestrator.factory import build  # noqa: E402
+from preflight.orchestrator.factory import LIVE, SCOPE, build  # noqa: E402
 from preflight.orchestrator.hooks import sign  # noqa: E402  (what a CI job computes with the shared secret)
 from preflight.reporting.tickets import TicketStore  # noqa: E402
 from preflight.safety.approval import ApprovalQueue, PlanApprovals  # noqa: E402
@@ -221,10 +221,14 @@ def main() -> int:
     ap.add_argument("--ui-port", type=int, default=8001)
     ap.add_argument("--pace", type=float, default=0.0,
                     help="seconds the scripted operator waits before each approval (use ~1 for a video)")
-    ap.add_argument("--llm", choices=("recorded", "none"), default=None,
+    ap.add_argument("--llm", choices=("recorded", "none", "groq", "anthropic"), default=None,
                     help="recorded: replay the saved proposals (default, from llm.yaml); none: no AI, only the "
-                         "team's knowledge.yaml rules")
+                         "team's knowledge.yaml rules; groq or anthropic: a live model (needs GROQ_API_KEY or "
+                         "ANTHROPIC_API_KEY and the internet)")
     args = ap.parse_args()
+    live = args.llm in LIVE
+    if live and not os.environ.get(LIVE[args.llm][1]):
+        ap.error(f"--llm {args.llm} needs {LIVE[args.llm][1]} in the environment")
     if args.llm:
         os.environ[PROVIDER_ENV] = args.llm
 
@@ -249,7 +253,7 @@ def main() -> int:
         deploy("v1.0.0", "vulnerable", reset=True)
         say("ci", "simulated deploy: v1.0.0")
 
-        orch = build(ROOT / "demo" / "config.yaml")
+        orch = build(ROOT / "demo" / "config.yaml", ROOT / "demo" / "live.scope.yaml" if live else SCOPE)
         stop, counts = threading.Event(), {"approved": 0, "plans": 0, "reviewed": 0}
         if not args.manual:
             threading.Thread(target=operator, args=(out, stop, counts, args.pace), daemon=True).start()
@@ -279,7 +283,12 @@ def main() -> int:
         new_on_v13 = sorted(t["invariant_id"] for t in tickets if t["opened_on_version"] == "v1.3.0")
         print("\n=== SCOREBOARD " + "=" * 52)
         print(f" result                         {result} in {elapsed:.0f}s (limit 300s)")
-        print(f" proposals from                 {llm.get('mode', 'unknown')}: {llm.get('source', 'n/a')}")
+        print(f" proposals from                 {llm.get('mode', 'unknown')}: {llm.get('source', 'n/a')}"
+              + (f" | model error: {llm['error']}" if llm.get("error") else ""))
+        if live and (cmp := llm.get("compared")):
+            print(f" model {llm.get('model')} against the rules: {cmp['same_as_a_rule']} checks the same, "
+                  f"{len(cmp['only_model'])} only from the model ({', '.join(cmp['only_model']) or 'none'}), "
+                  f"{cmp['only_rules']} only from the rules, {cmp['rejected']} rejected")
         if res["ground_truth"]:
             print(f" seeded issues found            {res['found']} / {res['total']}  ({', '.join(res['found_ids'])})")
         else:
