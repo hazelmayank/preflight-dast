@@ -37,12 +37,18 @@ TARGET: Final = Ceiling(
     methods=frozenset({"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}),
 )
 
+# The model providers, each with the one path that may be called on it. The gateway checks the pair, so one
+# provider's path is never allowed on the other's host.
+LLM_ENDPOINTS: Final = MappingProxyType({
+    "api.anthropic.com": "/v1/messages",
+    "api.groq.com": "/openai/v1/chat/completions",
+})
 LLM: Final = Ceiling(
     schemes=frozenset({"https"}),
-    hosts=frozenset({"api.anthropic.com"}),
+    hosts=frozenset(LLM_ENDPOINTS),
     ports=frozenset({443}),
     methods=frozenset({"POST"}),
-    paths=frozenset({"/v1/messages"}),
+    paths=frozenset(LLM_ENDPOINTS.values()),
 )
 
 # Refused on the target with any method, even with a human approval: the agent never changes the build

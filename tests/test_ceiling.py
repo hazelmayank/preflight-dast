@@ -41,12 +41,36 @@ def test_ceiling_values_are_pinned():
     assert ceiling.TARGET.schemes == {"http"}
     assert ceiling.TARGET.ports == {8000, *range(18000, 18100)}
     assert ceiling.TARGET.methods == {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
-    assert ceiling.LLM == (frozenset({"https"}), frozenset({"api.anthropic.com"}), frozenset({443}),
-                           frozenset({"POST"}), frozenset({"/v1/messages"}))
+    assert dict(ceiling.LLM_ENDPOINTS) == {"api.anthropic.com": "/v1/messages",
+                                           "api.groq.com": "/openai/v1/chat/completions"}
+    assert ceiling.LLM == (frozenset({"https"}), frozenset({"api.anthropic.com", "api.groq.com"}),
+                           frozenset({443}), frozenset({"POST"}),
+                           frozenset({"/v1/messages", "/openai/v1/chat/completions"}))
     assert 8001 not in ceiling.TARGET.ports  # the control room, where humans approve
 
 
+def test_a_model_provider_is_pinned_to_its_own_path():
+    """Host and path are allowed as a pair: neither provider's path is open on the other's host."""
+    both = LlmPolicy(frozenset(ceiling.LLM_ENDPOINTS))
+    for host, path in ceiling.LLM_ENDPOINTS.items():
+        assert both.check("POST", f"https://{host}{path}").host == host
+        for other in set(ceiling.LLM_ENDPOINTS.values()) - {path}:
+            with pytest.raises(ScopeViolation, match="not the model endpoint"):
+                both.check("POST", f"https://{host}{other}")
+    with pytest.raises(ScopeViolation):  # naming one provider in the scope file does not open the other
+        LlmPolicy(frozenset({"api.groq.com"})).check("POST", "https://api.anthropic.com/v1/messages")
+
+
+def test_the_live_scope_differs_from_the_shipped_one_only_by_the_model_hosts():
+    shipped = Scope.from_file(SAFETY / "scope.yaml")
+    live = Scope.from_file(SAFETY.parent.parent / "demo" / "live.scope.yaml")
+    assert live.llm.hosts == set(ceiling.LLM_ENDPOINTS)
+    assert dataclasses.replace(live, llm=shipped.llm) == shipped
+
+
 def test_ceiling_cannot_be_changed_in_place():
+    with pytest.raises(TypeError):
+        ceiling.LLM_ENDPOINTS["evil.example"] = "/v1/messages"
     with pytest.raises(AttributeError):
         ceiling.TARGET.hosts = frozenset({"evil.example"})
     with pytest.raises(AttributeError):
